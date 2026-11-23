@@ -1,0 +1,296 @@
+import logging
+import time
+import httpx
+from google import genai
+from google.genai import errors as genai_errors
+from google.genai import types
+from agents.prompts import get_qwen_query_instruction
+from core.config import settings
+from db.sqlite_db import add_embedding_usage
+from services.embedding_limiter import take_embedding_budget
+from services.embedding_quota import (
+    EmbeddingQuotaExhaustedError,
+    get_quota_date,
+    get_remaining_texts,
+    is_daily_quota_error,
+    select_embedding_model,
+)
+from services.text_service import count_tokens
+
+logger = logging.getLogger(__name__)
+gemini_client = genai.Client(api_key=settings.GEMINI_API_KEY)
+
+
+def _format_texts_for_task(
+        texts: list[str],
+        model_name: str,
+        task: str,
+        title: str | None,
+) -> list[str]:
+    """
+    Metinleri modele gönderilecek hale getirir: task_format "prefix" olan modelde
+    (gemini-embedding-2) görev önekini, "instruction" olan modelde (Qwen) yalnizca sorgunun
+    basina görev cümlesini ekler; digerlerinde metni olduğu gibi döndürür. Hem gönderim
+    hem token sayimi bu fonksiyonun çiktisini kullanir.
+    """
+    task_format: str = settings.EMBEDDING_MODELS[model_name]["task_format"]
+    if task_format == "instruction":
+        if task == "document":
+            return texts
+        return [f"Instruct: {get_qwen_query_instruction()}\nQuery:{text}" for text in texts]
+    if task_format != "prefix":
+        return texts
+    if task == "document":
+        return [f"title: {title or 'none'} | text: {text}" for text in texts]
+    return [f"task: search result | query: {text}" for text in texts]
+
+
+# =====================================================================
+# 1. ADIM: TEK BİR METİN PAKETİNİ (BATCH) VEKTÖRE ÇEVİRME
+# =====================================================================
+def get_embeddings_batch(
+        texts: list[str],
+        model_name: str,
+        task: str,
+        title: str | None = None,
+) -> list[list[float]]:
+    """
+    Verilen saf metinleri modelin sagladigi API'ye gönderir (Gemini veya Cloudflare) ve
+    karşiliginda vektör listesi döndürür. task "document" (belge chunk'i) veya "query"
+    (kullanici sorusu) olur; görev bilgisi modelin task_format ayarina göre ya metnin basina
+    önek/cümle olarak ya da task_type alani ile gider. title yalnizca belge görevinde
+    kullanilir. Gemini'de her metin ayri bir Content olarak gider; böylece gemini-embedding-2
+    de metin sayisi kadar vektör üretir. Dönen vektör sayisi metin sayisindan farkliysa
+    ValueError firlatir. Kota veya veri etiketleme (Qdrant, sayfa no) işlemlerini bilmez.
+    """
+    if settings.EMBEDDING_MODELS[model_name]["provider"] == "cloudflare":
+        return request_cloudflare_embeddings(
+            _format_texts_for_task(texts, model_name, task, title), model_name
+        )
+
+    config_args: dict = {
+        "output_dimensionality": settings.EMBEDDING_MODELS[model_name]["dimension"]
+    }
+    if settings.EMBEDDING_MODELS[model_name]["task_format"] == "task_type":
+        config_args["task_type"] = "RETRIEVAL_DOCUMENT" if task == "document" else "RETRIEVAL_QUERY"
+        if task == "document" and title:
+            config_args["title"] = title
+
+    response = gemini_client.models.embed_content(
+        model=model_name,
+        contents=[
+            types.Content(parts=[types.Part(text=text)])
+            for text in _format_texts_for_task(texts, model_name, task, title)
+        ],
+        config=types.EmbedContentConfig(**config_args)
+    )
+
+    vectors: list[list[float]] = []
+
+    for emb in response.embeddings:
+        vectors.append(emb.values)
+
+    if len(vectors) != len(texts):
+        raise ValueError(
+            f"{model_name} modeli {len(texts)} metin için {len(vectors)} vektör döndürdü."
+        )
+
+    return vectors
+
+
+# =====================================================================
+# 1B. ADIM: CLOUDFLARE'DE TEK BİR METİN PAKETİNİ VEKTÖRE ÇEVİRME
+# =====================================================================
+class CloudflareAPIError(Exception):
+    """Cloudflare Workers AI hata döndürdü; HTTP durumunu ve Cloudflare hata kodunu tasir."""
+
+    def __init__(self, status_code: int, cf_code: int | None, message: str):
+        super().__init__(f"Cloudflare hatasi (HTTP {status_code}, kod {cf_code}): {message}")
+        self.status_code = status_code
+        self.cf_code = cf_code
+
+
+def request_cloudflare_embeddings(texts: list[str], model_name: str) -> list[list[float]]:
+    """
+    Verilen metinleri Cloudflare Workers AI'a gönderir ve vektör listesini döndürür.
+    Kapasite dolu hatasinda (3040) ayarli sayida yeniden dener; diger hatalarda
+    CloudflareAPIError firlatir. Dönen vektör sayisi metin sayisindan farkliysa ValueError.
+    """
+    if not settings.CF_ACCOUNT_ID or not settings.CF_API_TOKEN:
+        raise ValueError("CF_ACCOUNT_ID ve CF_API_TOKEN .env dosyasinda tanimli olmali.")
+    url: str = f"https://api.cloudflare.com/client/v4/accounts/{settings.CF_ACCOUNT_ID}/ai/run/{model_name}"
+    headers: dict = {"Authorization": f"Bearer {settings.CF_API_TOKEN}"}
+
+    for attempt in range(settings.CLOUDFLARE_RETRY_ATTEMPTS + 1):
+        response = httpx.post(
+            url, headers=headers, json={"text": texts}, timeout=settings.CLOUDFLARE_TIMEOUT_SECONDS
+        )
+        if response.status_code == 200:
+            break
+        try:
+            first_error: dict = response.json()["errors"][0]
+        except (ValueError, KeyError, IndexError, TypeError):
+            first_error = {}
+        error = CloudflareAPIError(
+            response.status_code, first_error.get("code"), first_error.get("message", response.text[:200])
+        )
+        if error.cf_code != settings.CLOUDFLARE_CAPACITY_CODE or attempt == settings.CLOUDFLARE_RETRY_ATTEMPTS:
+            raise error
+        logger.warning(f"Cloudflare kapasitesi dolu, {settings.CLOUDFLARE_RETRY_WAIT_SECONDS} sn sonra tekrar denenecek.")
+        time.sleep(settings.CLOUDFLARE_RETRY_WAIT_SECONDS)
+
+    vectors: list[list[float]] = response.json()["result"]["data"]
+    if len(vectors) != len(texts):
+        raise ValueError(f"{model_name} modeli {len(texts)} metin için {len(vectors)} vektör döndürdü.")
+    return vectors
+
+
+def _pack_texts_for_cloudflare(texts: list[str]) -> list[list[str]]:
+    """
+    Metinleri sirayi bozmadan, her paket en fazla CLOUDFLARE_MAX_TEXTS_PER_REQUEST metin ve
+    CLOUDFLARE_MAX_CHARS_PER_REQUEST toplam karakter olacak sekilde paketlere böler.
+    Limiti tek basina asan bir metin kendi paketinde gider.
+    """
+    batches: list[list[str]] = []
+    current: list[str] = []
+    current_chars: int = 0
+    for text in texts:
+        if current and (
+            len(current) >= settings.CLOUDFLARE_MAX_TEXTS_PER_REQUEST
+            or current_chars + len(text) > settings.CLOUDFLARE_MAX_CHARS_PER_REQUEST
+        ):
+            batches.append(current)
+            current = []
+            current_chars = 0
+        current.append(text)
+        current_chars += len(text)
+    if current:
+        batches.append(current)
+    return batches
+
+
+def _embed_chunks_with_cloudflare(chunks: list[dict], model_name: str) -> list[list[float]]:
+    """
+    Chunk'larin metinlerini _pack_texts_for_cloudflare ile paketleyip Cloudflare'e
+    sirayla gönderir ve vektörleri sirasiyla döndürür. Cloudflare'de dakikalik sinirlayici
+    ve günlük sayaç kullanilmaz.
+    """
+    texts: list[str] = _format_texts_for_task(
+        [chunk["text"] for chunk in chunks], model_name, "document", None
+    )
+    batches: list[list[str]] = _pack_texts_for_cloudflare(texts)
+    all_vectors: list[list[float]] = []
+    started_at: float = time.monotonic()
+    for batch in batches:
+        all_vectors.extend(request_cloudflare_embeddings(batch, model_name))
+    logger.info(
+        f"Embedding tamamlandı [{model_name}]: {len(chunks)} chunk, {len(batches)} istek, "
+        f"{time.monotonic() - started_at:.1f} sn"
+    )
+    return all_vectors
+
+
+# =====================================================================
+# 2. ADIM: TÜM CHUNK'LARI VEKTÖRLEŞTİRME (GEMİNİ: GLOBAL SINIRLAYICIYLA)
+# =====================================================================
+def _embed_all_chunks_with_model(
+        chunks: list[dict],
+        model_name: str,
+        title: str,
+) -> list[list[float]]:
+    """
+    Hazir chunk'lari vektörleştirir. Cloudflare modelinde _embed_chunks_with_cloudflare'e
+    devreder; Gemini'de global sinirlayicinin (embedding_limiter) her turda izin verdigi
+    kadar chunk'lik paketlerle gönderir. Vektörleri chunk sirasiyla döndürür.
+    """
+    if settings.EMBEDDING_MODELS[model_name]["provider"] == "cloudflare":
+        return _embed_chunks_with_cloudflare(chunks, model_name)
+
+    formatted_texts: list[str] = _format_texts_for_task(
+        [chunk["text"] for chunk in chunks], model_name, "document", title
+    )
+    token_costs: list[int] = [count_tokens(text) for text in formatted_texts]
+
+    all_vectors: list[list[float]] = []
+    start: int = 0
+    batch_count: int = 0
+    started_at: float = time.monotonic()
+    while start < len(chunks):
+        batch_size: int = take_embedding_budget(model_name, token_costs[start:], is_query=False)
+        add_embedding_usage(model_name, get_quota_date(), batch_size)
+        batch_texts: list[str] = [chunk["text"] for chunk in chunks[start:start + batch_size]]
+        all_vectors.extend(get_embeddings_batch(batch_texts, model_name, "document", title))
+        start += batch_size
+        batch_count += 1
+
+    logger.info(
+        f"Embedding tamamlandı [{model_name}]: {len(chunks)} chunk, {sum(token_costs)} token, "
+        f"{batch_count} paket, {time.monotonic() - started_at:.1f} sn"
+    )
+    return all_vectors
+
+
+# =====================================================================
+# 3. ADIM: BELGE BAŞINDA MODEL SEÇİMİ VE VEKTÖRLEŞTİRME
+# =====================================================================
+def generate_document_embeddings(chunks: list[dict], title: str) -> tuple[list[list[float]], str]:
+    """
+    Belge parçalarini (title: belge basligi, örn. dosya adi) vektörleştirir. Modeli isten
+    önce günlük kalan hakka göre secer (select_embedding_model); belge tek modelle biter.
+    Model yarida günlük kota (RPD) hatasi verirse o modelin sayaci limite esitlenir ve
+    siradaki modelle bastan baslanir; diger hatalar (dakikalik 429, 5xx) yukari firlatilir.
+    Cloudflare günlük hak hatasi (3036) verirse o model bu istekte dislanir; hiçbir model
+    yetmezse EmbeddingQuotaExhaustedError firlatir.
+    Geriye (üretilen_vektörler, kullanilan_model_adi) ikilisini döndürür.
+    """
+    excluded: set[str] = set()
+    while True:
+        used_model: str | None = select_embedding_model(len(chunks), excluded)
+        if used_model is None:
+            raise EmbeddingQuotaExhaustedError("Hiçbir embedding modelinin günlük hakki bu belgeye yetmiyor.")
+        try:
+            vectors: list[list[float]] = _embed_all_chunks_with_model(
+                chunks=chunks,
+                model_name=used_model,
+                title=title
+            )
+            return vectors, used_model
+        except genai_errors.APIError as error:
+            if not is_daily_quota_error(error):
+                raise
+            logger.warning(f"{used_model} günlük kotasi doldu, sayaç limite esitlenip siradaki modele geçiliyor.")
+            add_embedding_usage(used_model, get_quota_date(), get_remaining_texts(used_model))
+        except CloudflareAPIError as error:
+            if error.cf_code != settings.CLOUDFLARE_DAILY_LIMIT_CODE:
+                raise
+            logger.warning(f"{used_model} günlük hakki doldu (kod {error.cf_code}), bu istekte dislaniyor.")
+            excluded.add(used_model)
+
+
+# =====================================================================
+# 4. ADIM: KULLANICI SORUSUNU (TEK METİN) VEKTÖRE ÇEVİRME
+# =====================================================================
+def generate_query_embedding(query_text: str, model_name: str) -> list[float]:
+    """
+    Kullanicinin sorduğu tek bir soru metnini, belgenin 
+    kaydedildiği Sticky Routing modelini kullanarak 
+    arama vektörüne çevirir. Gemini modellerinde: günlük hak bittiyse
+    EmbeddingQuotaExhaustedError; göndermeden önce global sinirlayicidan bütçe alir,
+    bütçe bekleme süresi içinde bulunamazsa EmbeddingRateLimitError firlatir.
+    Cloudflare'de sinirlayici ve sayaç yoktur.
+    """
+    if settings.EMBEDDING_MODELS[model_name]["provider"] == "gemini":
+        remaining: int | None = get_remaining_texts(model_name)
+        if remaining is not None and remaining < 1:
+            raise EmbeddingQuotaExhaustedError(f"{model_name} modelinin günlük hakki bitti.")
+        query_tokens: int = count_tokens(
+            _format_texts_for_task([query_text], model_name, "query", None)[0]
+        )
+        take_embedding_budget(model_name, [query_tokens], is_query=True)
+        add_embedding_usage(model_name, get_quota_date(), 1)
+    vectors: list[list[float]] = get_embeddings_batch(
+        texts=[query_text],
+        model_name=model_name,
+        task="query"
+    )
+    return vectors[0]

@@ -1,0 +1,84 @@
+import os
+from dotenv import load_dotenv
+load_dotenv()
+class Settings:
+    PROJECT_NAME = "AgentDesk API"
+    VERSION = "1.0.0"
+    GROQ_API_KEY = os.getenv("GROQ_API_KEY")
+    GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
+    QDRANT_URL = os.getenv("QDRANT_URL")
+    QDRANT_API_KEY = os.getenv("QDRANT_API_KEY")
+    CF_ACCOUNT_ID = os.getenv("CF_ACCOUNT_ID")
+    CF_API_TOKEN = os.getenv("CF_API_TOKEN")
+    # Embedding modelleri: model adı -> sağlayıcı, Qdrant koleksiyonu, vektör boyutu
+    EMBEDDING_MODELS: dict[str, dict] = {
+        "gemini-embedding-2": {
+            "provider": "gemini",
+            "collection": "prod_agentdesk_gemini_2",
+            "dimension": 1536,
+            "task_format": "prefix",     # görev bilgisi metnin başına yazılır
+            "tokens_per_minute": 26500,  # Gemini 30.000 TPM sınırının güvenlik payıyla hali
+            "texts_per_minute": 90,      # Gemini 100 metin/dk sınırının güvenlik payıyla hali
+            "texts_per_day": 1000,       # Gemini günlük metin hakkı (sayaç SQLite'ta tutulur)
+        },
+        "gemini-embedding-001": {
+            "provider": "gemini",
+            "collection": "prod_agentdesk_gemini_001",
+            "dimension": 1536,
+            "task_format": "task_type",  # görev bilgisi EmbedContentConfig.task_type ile gider
+            "tokens_per_minute": 26500,
+            "texts_per_minute": 90,
+            "texts_per_day": 1000,
+        },
+        "@cf/qwen/qwen3-embedding-0.6b": {
+            "provider": "cloudflare",
+            "collection": "prod_agentdesk_qwen3_06b",
+            "dimension": 1024,
+            "task_format": "instruction",  # sorguya görev cümlesi eklenir, belgeye hiçbir şey eklenmez
+        },
+    }
+    # Cloudflare Workers AI istek ayarları (Cloudflare günlük sayaç ve dakikalık sınırlayıcı kullanmaz)
+    CLOUDFLARE_MAX_TEXTS_PER_REQUEST: int = 100  # İstek başına en fazla metin (150 kısa metin denendi, geçti)
+    CLOUDFLARE_MAX_CHARS_PER_REQUEST: int = 75000  # İstek başına toplam karakter: 108.000 geçti, 120.000 "input too big" (%70 payla)
+    CLOUDFLARE_TIMEOUT_SECONDS: int = 60         # Tek isteğin en fazla bekleme süresi
+    CLOUDFLARE_RETRY_ATTEMPTS: int = 2           # Kapasite dolu (3040) hatasında yeniden deneme sayısı
+    CLOUDFLARE_RETRY_WAIT_SECONDS: int = 5       # Yeniden denemeler arası bekleme
+    CLOUDFLARE_DAILY_LIMIT_CODE: int = 3036      # Günlük ücretsiz hak bitti
+    CLOUDFLARE_CAPACITY_CODE: int = 3040         # Cloudflare ortak kapasitesi o an dolu
+    # Gemini günlük kotası bu saat diliminin gece yarısında sıfırlanır (Google dokümanı + Google çalışanı, 2024)
+    GEMINI_QUOTA_TIMEZONE: str = "America/Los_Angeles"
+    # Belge yüklenirken modellerin deneneceği sıra (Cloudflare son katman)
+    EMBEDDING_MODEL_ORDER: list[str] = [
+        "gemini-embedding-2",
+        "gemini-embedding-001",
+        "@cf/qwen/qwen3-embedding-0.6b",
+    ]
+
+    MODEL_LEGAL_JSON: str = "qwen/qwen3.8-27b"       # Hukuk Modu & Yapılandırılmış JSON
+    MODEL_RAG_CHAT: str = "openai/gpt-oss-120b"      # Genel RAG Sohbeti & Harmanlama
+    MODEL_ROUTER_QUIZ: str = "openai/gpt-oss-20b"    # Otonom Router, Quiz & Hafıza Özeti
+    MODEL_WHISPER: str = "whisper-large-v3"          # YouTube Ses Transkripsiyonu
+    # Database and file paths
+    SQLITE_DB_PATH: str = os.path.join("db", "agentdesk.db")
+    UPLOAD_DIR: str = "uploads"
+    MAX_PDF_PAGES: int = 100  # PDF başına en fazla sayfa (VISION 2.1); embedding'den önce kontrol edilir
+
+# Parçalama (Chunking) ve Kota Koruma (Throttling) Ayarları
+    CHUNK_SIZE: int = 2700          # Max characters per chunk for embedding
+    CHUNK_OVERLAP: int = 150        # Overlap between chunks to maintain context
+    # Belge yüklemesi dakikalık bütçenin tamamını kullanmaz; bu pay sohbet sorgularına kalır
+    EMBED_QUERY_RESERVE_TOKENS: int = 1500
+    EMBED_QUERY_RESERVE_TEXTS: int = 10
+    EMBED_QUERY_MAX_WAIT_SECONDS: int = 20  # Sorgu bütçe bulamazsa en fazla bu kadar bekler, sonra hata
+    EMBED_QUERY_DAILY_RESERVE: int = 80     # Her Gemini modelinin günlük hakkından sohbet sorgularına ayrılan metin sayısı
+    TOP_K_CHUNKS: int = 4          # Soru sorulduğunda Qdrant'tan çekilecek en alakalı parça sayısı
+
+    # Groq LLM çağrı ayarları
+    RAG_CHAT_TEMPERATURE: float = 0.3           # Genel sohbet: alıntı doğruluğu için düşük
+    RAG_CHAT_MAX_COMPLETION_TOKENS: int = 1500  # Genel sohbet cevap üst sınırı (reasoning dahil)
+    RAG_CHAT_REASONING_EFFORT: str = "low"      # gpt-oss modelleri için reasoning düzeyi
+    LLM_SCHEMA_RETRY_ATTEMPTS: int = 2          # JSON şema doğrulama hatasında toplam deneme sayısı
+
+    # Sohbet retrieval ayarları
+    RRF_K: int = 60  # Reciprocal Rank Fusion sabiti: puan = 1 / (RRF_K + sıra)
+settings = Settings()

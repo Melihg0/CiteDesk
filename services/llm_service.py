@@ -1,0 +1,69 @@
+from groq import Groq
+from pydantic import BaseModel, ValidationError
+from tenacity import retry, retry_if_exception_type, stop_after_attempt
+
+from core.config import settings
+
+groq_client = Groq(api_key=settings.GROQ_API_KEY)
+
+
+class LLMOutputTruncatedError(Exception):
+    """Model cevabi max_completion_tokens sinirina takilip yarida kesildiğinde firlatilir."""
+
+
+def build_chat_messages(system_prompt: str, context: str, user_message: str) -> list[dict]:
+    """
+    System prompt, kaynak chunk bağlami ve kullanici sorusunu alir;
+    Groq'un beklediği rol etiketli messages listesini döndürür.
+    """
+    return [
+        {"role": "system", "content": system_prompt},
+        {
+            "role": "user",
+            "content": f"SOURCE CHUNKS:\n{context}\n\nQUESTION:\n{user_message}",
+        },
+    ]
+
+
+@retry(
+    retry=retry_if_exception_type(ValidationError),
+    stop=stop_after_attempt(settings.LLM_SCHEMA_RETRY_ATTEMPTS),
+    reraise=True,
+)
+def call_groq(
+    messages: list[dict],
+    model: str,
+    response_model: type[BaseModel],
+    max_completion_tokens: int,
+    temperature: float,
+) -> BaseModel:
+    """
+    Messages listesini Groq'a strict JSON şemasiyla gönderir, cevabi
+    response_model ile doğrular ve doğrulanmiş Pydantic nesnesini döndürür.
+    Cevap yarida kesilirse LLMOutputTruncatedError firlatir (tekrar denenmez);
+    şema doğrulama hatasinda tenacity bir kez daha dener.
+    """
+    response = groq_client.chat.completions.create(
+        model=model,
+        messages=messages,
+        temperature=temperature,
+        max_completion_tokens=max_completion_tokens,
+        reasoning_effort=settings.RAG_CHAT_REASONING_EFFORT,
+        include_reasoning=False,
+        response_format={
+            "type": "json_schema",
+            "json_schema": {
+                "name": response_model.__name__,
+                "schema": response_model.model_json_schema(),
+                "strict": True,
+            },
+        },
+    )
+
+    choice = response.choices[0]
+    if choice.finish_reason == "length":
+        raise LLMOutputTruncatedError(
+            f"Model cevabı {max_completion_tokens} token sinirinda yarida kesildi."
+        )
+
+    return response_model.model_validate_json(choice.message.content)

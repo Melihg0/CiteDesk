@@ -1,0 +1,170 @@
+import os
+import sqlite3
+from contextlib import contextmanager
+from core.config import settings
+
+@contextmanager
+def get_db_connection():
+    """SQLite veritabanina güvenli bağlanti açar ve işi bitince otomatik kapatir."""
+    conn = sqlite3.connect(settings.SQLITE_DB_PATH, check_same_thread=False)
+    conn.row_factory = sqlite3.Row
+    # WAL modu: Aynı anda okuma ve yazma yapılabilmesini sağlar (kilitlenmeyi önler)
+    conn.execute("PRAGMA journal_mode=WAL;")
+      # Foreign Keys: Tablolardaki FOREIGN KEY kurallarını aktif hale getirir
+    conn.execute("PRAGMA foreign_keys=ON;")
+    try:
+        yield conn
+    finally:
+        conn.close()
+
+def init_sqlite():
+    """SQLite veritabanini ve tablolarini olusturur."""
+    os.makedirs(os.path.dirname(settings.SQLITE_DB_PATH), exist_ok=True)
+    os.makedirs(settings.UPLOAD_DIR, exist_ok=True)
+
+    with get_db_connection() as conn:
+        cursor = conn.cursor()
+        
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS documents (
+                doc_id TEXT PRIMARY KEY,
+                title TEXT NOT NULL,
+                source_type TEXT NOT NULL,
+                source_path_or_url TEXT,
+                embedding_model TEXT NOT NULL,
+                qdrant_collection TEXT NOT NULL,
+                initial_summary TEXT,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            )
+        """)
+
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS chat_sessions (
+                session_id TEXT PRIMARY KEY,
+                doc_ids_json TEXT NOT NULL,
+                mode TEXT NOT NULL,
+                cumulative_summary TEXT DEFAULT '',
+                updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            )
+        """)
+
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS chat_messages (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                session_id TEXT NOT NULL,
+                role TEXT NOT NULL,
+                content TEXT NOT NULL,
+                references_json TEXT DEFAULT '[]',
+                is_summarized INTEGER DEFAULT 0,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                FOREIGN KEY (session_id) REFERENCES chat_sessions (session_id)
+            )
+        """)
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS embedding_usage (
+                model_name TEXT NOT NULL,
+                usage_date TEXT NOT NULL,
+                used_texts INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY (model_name, usage_date)
+            )
+        """)
+        conn.commit()
+
+def save_document_record(
+        doc_id: str,
+        title: str,
+        source_type: str,
+        source_path_or_url: str,
+        embedding_model: str,
+        qdrant_collection: str
+) -> None:
+    """
+    Vektörleştirilen ve Qdrant'a kaydedilen belgenin kimlik bilgilerini,
+    model ve koleksiyon verilerini SQLite documents tablosuna kaydeder.
+    """
+    with get_db_connection() as conn:
+        cursor = conn.cursor()
+        cursor.execute(
+            """
+            INSERT INTO documents (
+                doc_id,
+                title,
+                source_type,
+                source_path_or_url,
+                embedding_model,
+                qdrant_collection
+            ) VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            (
+                doc_id,
+                title,
+                source_type,
+                source_path_or_url,
+                embedding_model,
+                qdrant_collection
+            )
+        )
+        conn.commit()
+
+def get_document_by_ids(doc_ids: list[str]) -> list[dict]:
+    """
+    Belge kimliğine göre SQLite documents tablosundan belge kayitlarini getirir.
+    """
+    if not doc_ids:
+        return []
+
+    placeholders: str = ", ".join(["?"] * len(doc_ids))
+    with get_db_connection() as conn:
+        cursor = conn.cursor()
+        cursor.execute(
+            f"""
+            SELECT 
+                doc_id,
+                title,
+                source_type,
+                source_path_or_url,
+                embedding_model,
+                qdrant_collection,
+                initial_summary,
+                created_at
+            FROM documents
+            WHERE doc_id IN ({placeholders})
+            """,
+            tuple(doc_ids)
+        )
+        rows = cursor.fetchall()
+        
+        results: list[dict] = []
+        for row in rows:
+            results.append(dict(row))
+
+        return results
+
+def get_embedding_usage(model_name: str, usage_date: str) -> int:
+    """
+    Verilen modelin o günkü (örn. "2026-11-19") embedding için kullandiği toplam metin
+    sayisini döndürür. Kayit yoksa 0 döner.
+    """
+    with get_db_connection() as conn:
+        row = conn.execute(
+            "SELECT used_texts FROM embedding_usage WHERE model_name = ? AND usage_date = ?",
+            (model_name, usage_date)
+        ).fetchone()
+        return row["used_texts"] if row else 0
+
+def add_embedding_usage(model_name: str, usage_date: str, count: int) -> None:
+    """
+    Verilen modelin o günkü metin sayacina count ekler. Kayit yoksa olusturur;
+    tek atomik komut oldugu için ayni anda iki yükleme olsa bile toplam doğru kalir.
+    """
+    with get_db_connection() as conn:
+        conn.execute(
+            """
+            INSERT INTO embedding_usage (model_name, usage_date, used_texts)
+            VALUES (?, ?, ?)
+            ON CONFLICT(model_name, usage_date)
+            DO UPDATE SET used_texts = used_texts + excluded.used_texts
+            """,
+            (model_name, usage_date, count)
+        )
+        conn.commit()

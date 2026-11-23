@@ -1,0 +1,27 @@
+# Apı Keys
+.env
+
+# Python ortamı ve önbellek
+venv/
+.venv/
+env/
+__pycache__/
+*.pyc
+
+# Kullanıcı verisi: yüklenen PDF'ler ve veritabanı
+uploads/
+db/*.db
+db/*.db-wal
+db/*.db-shm
+
+# Kişisel Dokümanlar
+.claude/
+CLAUDE.md
+docs/
+
+# Kod birleştirici çıktıları
+birlesik_kodlar*.txt
+
+# Editör dosyaları
+.vscode/
+.idea/

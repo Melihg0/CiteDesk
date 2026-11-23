@@ -1,0 +1,66 @@
+import groq
+import httpx
+from fastapi import APIRouter, HTTPException
+from google.genai import errors as genai_errors
+from pydantic import ValidationError
+
+from agents.prompts import format_retrieved_chunks, get_strict_rag_system_prompt
+from core.config import settings
+from db.sqlite_db import get_document_by_ids
+from models.schemas import ChatRequest, CitedChatResponse
+from services.embedding_limiter import EmbeddingRateLimitError
+from services.embedding_service import CloudflareAPIError
+from services.embedding_quota import EmbeddingQuotaExhaustedError
+from services.llm_service import LLMOutputTruncatedError, build_chat_messages, call_groq
+from services.retrieval_service import retrieve_relevant_chunks
+
+router = APIRouter(prefix="/api/chat", tags=["Chat"])
+
+QUOTA_ERROR_DETAIL = "Servis şu an yoğun, lütfen sonra tekrar deneyin."
+UPSTREAM_ERROR_DETAIL = "Yapay zeka servisi geçerli bir cevap üretemedi, lütfen tekrar deneyin."
+RAG_NO_SOURCE_ANSWER = "Bu bilgi yüklenen kaynaklarda bulunmamaktadir."
+
+
+@router.post("", response_model=CitedChatResponse)
+def chat_endpoint(request: ChatRequest) -> CitedChatResponse:
+    """
+    Genel sohbet uç noktasi. Seçilen belgelerden ilgili chunk'lari bulur, Groq'a gönderir
+    ve kaynak gösteren doğrulanmis cevabi döndürür. Servis hatalarini HTTP koduna çevirir.
+    """
+    if request.mode == "legal":
+        raise HTTPException(status_code=400, detail="Hukuk modu henüz hazir değil.")
+
+    documents: list[dict] = get_document_by_ids(request.doc_ids)
+    if len(documents) != len(set(request.doc_ids)):
+        raise HTTPException(status_code=404, detail="Seçilen kaynaklardan bazilari bulunamadi.")
+
+    try:
+        chunks: list[dict] = retrieve_relevant_chunks(request.message, documents)
+        if not chunks:
+            return CitedChatResponse(answer=RAG_NO_SOURCE_ANSWER, references=[])
+
+        messages: list[dict] = build_chat_messages(
+            system_prompt=get_strict_rag_system_prompt(),
+            context=format_retrieved_chunks(chunks, documents),
+            user_message=request.message,
+        )
+        return call_groq(
+            messages=messages,
+            model=settings.MODEL_RAG_CHAT,
+            response_model=CitedChatResponse,
+            max_completion_tokens=settings.RAG_CHAT_MAX_COMPLETION_TOKENS,
+            temperature=settings.RAG_CHAT_TEMPERATURE,
+        )
+
+    except (groq.RateLimitError, EmbeddingRateLimitError, EmbeddingQuotaExhaustedError):
+        raise HTTPException(status_code=429, detail=QUOTA_ERROR_DETAIL)
+    except genai_errors.APIError as error:
+        if error.code == 429:
+            raise HTTPException(status_code=429, detail=QUOTA_ERROR_DETAIL)
+        raise HTTPException(status_code=502, detail=UPSTREAM_ERROR_DETAIL)
+    except CloudflareAPIError as error:
+        if error.cf_code in (settings.CLOUDFLARE_DAILY_LIMIT_CODE, settings.CLOUDFLARE_CAPACITY_CODE):
+            raise HTTPException(status_code=429, detail=QUOTA_ERROR_DETAIL)
+        raise HTTPException(status_code=502, detail=UPSTREAM_ERROR_DETAIL)
+    except (ValidationError, LLMOutputTruncatedError, groq.APIError, httpx.HTTPError):
+        raise HTTPException(status_code=502, detail=UPSTREAM_ERROR_DETAIL)
