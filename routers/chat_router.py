@@ -19,6 +19,7 @@ router = APIRouter(prefix="/api/chat", tags=["Chat"])
 QUOTA_ERROR_DETAIL = "Servis şu an yoğun, lütfen sonra tekrar deneyin."
 UPSTREAM_ERROR_DETAIL = "Yapay zeka servisi geçerli bir cevap üretemedi, lütfen tekrar deneyin."
 RAG_NO_SOURCE_ANSWER = "Bu bilgi yüklenen kaynaklarda bulunmamaktadir."
+DOCUMENT_NOT_READY_DETAIL = "Seçilen belgelerden bazıları henüz hazır değil veya işlenemedi."
 
 
 @router.post("", response_model=CitedChatResponse)
@@ -33,6 +34,8 @@ def chat_endpoint(request: ChatRequest) -> CitedChatResponse:
     documents: list[dict] = get_document_by_ids(request.doc_ids)
     if len(documents) != len(set(request.doc_ids)):
         raise HTTPException(status_code=404, detail="Seçilen kaynaklardan bazilari bulunamadi.")
+    if any(doc["status"] != settings.DOC_STATUS_READY for doc in documents):
+        raise HTTPException(status_code=409, detail=DOCUMENT_NOT_READY_DETAIL)
 
     try:
         chunks: list[dict] = retrieve_relevant_chunks(request.message, documents)

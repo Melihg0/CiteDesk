@@ -62,6 +62,12 @@ class Settings:
     SQLITE_DB_PATH: str = os.path.join("db", "agentdesk.db")
     UPLOAD_DIR: str = "uploads"
     MAX_PDF_PAGES: int = 100  # PDF başına en fazla sayfa (VISION 2.1); embedding'den önce kontrol edilir
+    UPLOAD_MAX_PARALLEL_JOBS: int = 2  # Aynı anda arka planda işlenen en fazla yükleme; fazlası sırada "processing" bekler
+    UPLOAD_MAX_PENDING_DOCUMENTS: int = 15  # "processing" durumundaki (çalışan + sırada bekleyen) en fazla belge; dolunca yükleme 429
+    # Belge durumları (SQLite documents.status)
+    DOC_STATUS_PROCESSING: str = "processing"  # yükleme arka planda sürüyor
+    DOC_STATUS_READY: str = "ready"            # embedding + Qdrant tamam, sohbete hazır
+    DOC_STATUS_FAILED: str = "failed"          # işlem hata verdi (documents.error_message dolu)
 
 # Parçalama (Chunking) ve Kota Koruma (Throttling) Ayarları
     CHUNK_SIZE: int = 2700          # Max characters per chunk for embedding

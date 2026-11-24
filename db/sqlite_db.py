@@ -31,9 +31,13 @@ def init_sqlite():
                 title TEXT NOT NULL,
                 source_type TEXT NOT NULL,
                 source_path_or_url TEXT,
-                embedding_model TEXT NOT NULL,
-                qdrant_collection TEXT NOT NULL,
+                embedding_model TEXT,
+                qdrant_collection TEXT,
                 initial_summary TEXT,
+                status TEXT NOT NULL DEFAULT 'processing',
+                error_message TEXT,
+                page_count INTEGER,
+                chunk_count INTEGER,
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
             )
         """)
@@ -75,36 +79,88 @@ def save_document_record(
         title: str,
         source_type: str,
         source_path_or_url: str,
-        embedding_model: str,
-        qdrant_collection: str
+        page_count: int,
+        chunk_count: int
 ) -> None:
     """
-    Vektörleştirilen ve Qdrant'a kaydedilen belgenin kimlik bilgilerini,
-    model ve koleksiyon verilerini SQLite documents tablosuna kaydeder.
+    Yüklenen belgenin kaydini 'processing' durumunda açar. Embedding modeli ve
+    koleksiyon henüz belli olmadigi için bos birakilir; mark_document_ready doldurur.
     """
     with get_db_connection() as conn:
-        cursor = conn.cursor()
-        cursor.execute(
+        conn.execute(
             """
             INSERT INTO documents (
                 doc_id,
                 title,
                 source_type,
                 source_path_or_url,
-                embedding_model,
-                qdrant_collection
-            ) VALUES (?, ?, ?, ?, ?, ?)
+                status,
+                page_count,
+                chunk_count
+            ) VALUES (?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 doc_id,
                 title,
                 source_type,
                 source_path_or_url,
-                embedding_model,
-                qdrant_collection
+                settings.DOC_STATUS_PROCESSING,
+                page_count,
+                chunk_count
             )
         )
         conn.commit()
+
+
+def mark_document_ready(doc_id: str, embedding_model: str, qdrant_collection: str) -> None:
+    """
+    Belgenin embedding'i ve Qdrant kaydi bitince durumunu 'ready' yapar ve
+    kullanilan modeli ile koleksiyonu yazar.
+    """
+    with get_db_connection() as conn:
+        conn.execute(
+            """
+            UPDATE documents
+            SET status = ?, embedding_model = ?, qdrant_collection = ?, error_message = NULL
+            WHERE doc_id = ?
+            """,
+            (settings.DOC_STATUS_READY, embedding_model, qdrant_collection, doc_id)
+        )
+        conn.commit()
+
+
+def mark_document_failed(doc_id: str, error_message: str) -> None:
+    """Belgenin durumunu 'failed' yapar ve kullaniciya gösterilecek hata mesajini yazar."""
+    with get_db_connection() as conn:
+        conn.execute(
+            "UPDATE documents SET status = ?, error_message = ? WHERE doc_id = ?",
+            (settings.DOC_STATUS_FAILED, error_message, doc_id)
+        )
+        conn.commit()
+
+
+def count_documents_by_status(status: str) -> int:
+    """Verilen durumdaki (ör. 'processing') belge sayisini döndürür."""
+    with get_db_connection() as conn:
+        row = conn.execute(
+            "SELECT COUNT(*) AS total FROM documents WHERE status = ?",
+            (status,)
+        ).fetchone()
+        return row["total"]
+
+
+def fail_stale_processing_documents(error_message: str) -> int:
+    """
+    'processing' durumunda kalmis tüm belgeleri 'failed' yapar (sunucu açilisinda çagrilir;
+    islem sunucu kapanirken yarida kalmistir). Güncellenen belge sayisini döndürür.
+    """
+    with get_db_connection() as conn:
+        cursor = conn.execute(
+            "UPDATE documents SET status = ?, error_message = ? WHERE status = ?",
+            (settings.DOC_STATUS_FAILED, error_message, settings.DOC_STATUS_PROCESSING)
+        )
+        conn.commit()
+        return cursor.rowcount
 
 def get_document_by_ids(doc_ids: list[str]) -> list[dict]:
     """
@@ -126,6 +182,10 @@ def get_document_by_ids(doc_ids: list[str]) -> list[dict]:
                 embedding_model,
                 qdrant_collection,
                 initial_summary,
+                status,
+                error_message,
+                page_count,
+                chunk_count,
                 created_at
             FROM documents
             WHERE doc_id IN ({placeholders})

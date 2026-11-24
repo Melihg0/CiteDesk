@@ -1,35 +1,92 @@
+import logging
 import os
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 import httpx
 from fastapi import APIRouter, UploadFile, File, HTTPException
 from google.genai import errors as genai_errors
 from core.config import settings
+from models.schemas import DocumentStatusResponse
 from services.media_services import save_uploaded_pdf, get_pdf_page_count, extract_pages_from_pdf
 from services.text_service import chunk_extracted_pages
 from services.embedding_service import CloudflareAPIError, generate_document_embeddings
 from services.embedding_quota import EmbeddingQuotaExhaustedError
 from services.qdrant_service import save_document_to_qdrant
-from db.sqlite_db import save_document_record
+from db.sqlite_db import (
+    save_document_record,
+    mark_document_ready,
+    mark_document_failed,
+    get_document_by_ids,
+    count_documents_by_status,
+)
 
 router = APIRouter(prefix="/api/documents", tags=["Documents"])
+logger = logging.getLogger(__name__)
 
 MAX_PAGES_ERROR_DETAIL = "PDF en fazla {limit} sayfa olabilir (yüklenen: {count})."
 EMBEDDING_QUOTA_DETAIL = "Günlük belge işleme hakkı doldu, lütfen yarın tekrar deneyin."
 QUOTA_ERROR_DETAIL = "Servis şu an yoğun, lütfen sonra tekrar deneyin."
 UPSTREAM_ERROR_DETAIL = "Belge işleme servisi yanıt vermedi, lütfen tekrar deneyin."
+UNEXPECTED_ERROR_DETAIL = "Belge işlenirken beklenmeyen bir hata oluştu, lütfen tekrar deneyin."
+DOCUMENT_NOT_FOUND_DETAIL = "Belge bulunamadı."
+UPLOAD_QUEUE_FULL_DETAIL = "Şu an çok fazla belge işleniyor, lütfen birkaç dakika sonra tekrar deneyin."
+
+# Arka plan işleri bu havuzda çalışır: aynı anda en fazla UPLOAD_MAX_PARALLEL_JOBS yükleme işlenir
+processing_executor = ThreadPoolExecutor(
+    max_workers=settings.UPLOAD_MAX_PARALLEL_JOBS,
+    thread_name_prefix="doc-ingest"
+)
 
 
-@router.post("/upload-pdf")
+def get_failure_message(error: Exception) -> str:
+    """
+    Arka planda oluşan hatayi kullaniciya gösterilecek sabit Türkçe mesaja çevirir.
+    Tanimadigi hatalar için UNEXPECTED_ERROR_DETAIL döner; ham hata metni kullaniciya gitmez.
+    """
+    if isinstance(error, EmbeddingQuotaExhaustedError):
+        return EMBEDDING_QUOTA_DETAIL
+    if isinstance(error, genai_errors.APIError):
+        return QUOTA_ERROR_DETAIL if error.code == 429 else UPSTREAM_ERROR_DETAIL
+    if isinstance(error, CloudflareAPIError):
+        if error.cf_code in (settings.CLOUDFLARE_DAILY_LIMIT_CODE, settings.CLOUDFLARE_CAPACITY_CODE):
+            return QUOTA_ERROR_DETAIL
+        return UPSTREAM_ERROR_DETAIL
+    if isinstance(error, httpx.HTTPError):
+        return UPSTREAM_ERROR_DETAIL
+    return UNEXPECTED_ERROR_DETAIL
+
+
+def process_document_in_background(doc_id: str, pdf_path: str, title: str, chunks: list[dict]) -> None:
+    """
+    Yüklenen belgenin yavas kismini arka planda yapar: embedding, Qdrant kaydi, 'ready' durumu.
+    Herhangi bir hata olursa belgeyi 'failed' yapar, hatayi log'a yazar ve PDF'i siler.
+    """
+    try:
+        vectors, used_model = generate_document_embeddings(chunks, title)
+        target_collection: str = save_document_to_qdrant(doc_id, chunks, vectors, used_model)
+        mark_document_ready(doc_id, used_model, target_collection)
+    except Exception as error:
+        logger.exception(f"Belge işlenemedi (doc_id={doc_id})")
+        mark_document_failed(doc_id, get_failure_message(error))
+        if os.path.exists(pdf_path):
+            os.remove(pdf_path)
+
+
+@router.post("/upload-pdf", status_code=202)
 def upload_pdf_endpoint(uploaded_file: UploadFile = File(...)) -> dict:
     """
-    PDF yükleme uç noktasi. Gelen dosyayi doğrular ve sirasiyla 
-    kaydetme, okuma, parçalama, vektörleştirme ve veritabani servislerini çaliştirir.
+    PDF yükleme uç noktasi. Hizli isleri istek içinde yapar (kaydetme, sayfa kontrolü, okuma,
+    parçalama, kayit açma); embedding ve Qdrant kaydini arka plana birakir ve hemen döner.
     """
     if not uploaded_file.filename or not uploaded_file.filename.lower().endswith(".pdf"):
         raise HTTPException(
             status_code=400,
             detail="Sadece PDF (.pdf) formatinda dosya yükleyebilirsiniz."
         )
+
+    # 0. İşlenen belge sayısı sınırdaysa dosyayı kaydetmeden reddet (sqlite_db)
+    if count_documents_by_status(settings.DOC_STATUS_PROCESSING) >= settings.UPLOAD_MAX_PENDING_DOCUMENTS:
+        raise HTTPException(status_code=429, detail=UPLOAD_QUEUE_FULL_DETAIL)
 
     doc_id: str = str(uuid.uuid4())
 
@@ -48,6 +105,7 @@ def upload_pdf_endpoint(uploaded_file: UploadFile = File(...)) -> dict:
     # 2. PDF'ten sayfaları oku (media_service)
     pages_data: list[dict] = extract_pages_from_pdf(pdf_path)
     if not pages_data:
+        os.remove(pdf_path)
         raise HTTPException(
             status_code=400,
             detail="PDF dosyasindan okunabilir metin çikarilamadi."
@@ -56,39 +114,37 @@ def upload_pdf_endpoint(uploaded_file: UploadFile = File(...)) -> dict:
     # 3. Sayfaları parçalara (chunk) böl (text_service)
     chunks: list[dict] = chunk_extracted_pages(pages_data)
 
-    # 4. Modeli seç ve parçaları vektörleştir: Gemini veya Cloudflare (embedding_service)
-    try:
-        vectors, used_model = generate_document_embeddings(chunks, uploaded_file.filename)
-    except EmbeddingQuotaExhaustedError:
-        raise HTTPException(status_code=429, detail=EMBEDDING_QUOTA_DETAIL)
-    except genai_errors.APIError as error:
-        if error.code == 429:
-            raise HTTPException(status_code=429, detail=QUOTA_ERROR_DETAIL)
-        raise HTTPException(status_code=502, detail=UPSTREAM_ERROR_DETAIL)
-    except CloudflareAPIError as error:
-        if error.cf_code in (settings.CLOUDFLARE_DAILY_LIMIT_CODE, settings.CLOUDFLARE_CAPACITY_CODE):
-            raise HTTPException(status_code=429, detail=QUOTA_ERROR_DETAIL)
-        raise HTTPException(status_code=502, detail=UPSTREAM_ERROR_DETAIL)
-    except httpx.HTTPError:
-        raise HTTPException(status_code=502, detail=UPSTREAM_ERROR_DETAIL)
-
-    # 5. Vektörleri Qdrant'a kaydet (qdrant_service)
-    target_collection: str = save_document_to_qdrant(doc_id, chunks, vectors, used_model)
-
-    # 6. Belge kimliğini SQLite'a kaydet (sqlite_db)
+    # 4. Belge kaydini 'processing' durumunda aç (sqlite_db)
     save_document_record(
         doc_id=doc_id,
         title=uploaded_file.filename,
         source_type="pdf",
         source_path_or_url=pdf_path,
-        embedding_model=used_model,
-        qdrant_collection=target_collection
+        page_count=page_count,
+        chunk_count=len(chunks)
+    )
+
+    # 5. Embedding + Qdrant + 'ready' işini arka plana ver (UploadFile değil, yalnızca düz veri gider)
+    processing_executor.submit(
+        process_document_in_background, doc_id, pdf_path, uploaded_file.filename, chunks
     )
 
     return {
-        "status": "success",
+        "status": settings.DOC_STATUS_PROCESSING,
         "doc_id": doc_id,
         "title": uploaded_file.filename,
-        "total_pages": len(pages_data),
+        "total_pages": page_count,
         "total_chunks": len(chunks)
     }
+
+
+@router.get("/{doc_id}", response_model=DocumentStatusResponse)
+def get_document_status_endpoint(doc_id: str) -> dict:
+    """
+    Belgenin durumunu döndürür (processing / ready / failed, hata mesaji, sayfa ve chunk sayisi).
+    Arayüz yüklemeden sonra bu uç noktayi belli araliklarla sorar.
+    """
+    documents: list[dict] = get_document_by_ids([doc_id])
+    if not documents:
+        raise HTTPException(status_code=404, detail=DOCUMENT_NOT_FOUND_DETAIL)
+    return documents[0]

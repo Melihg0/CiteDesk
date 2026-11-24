@@ -49,6 +49,16 @@ class CitedChatResponse(BaseModel):
     )
 
 
+class DocumentStatusResponse(BaseModel):
+    doc_id: str
+    title: str
+    source_type: str
+    status: Literal["processing", "ready", "failed"]  # settings.DOC_STATUS_* değerleri
+    error_message: Optional[str] = None
+    page_count: Optional[int] = None
+    chunk_count: Optional[int] = None
+
+
 class EnrichedQuoteReference(QuoteReferenceLLM):
     source_title: Optional[str] = None
     source_type: Optional[str] = None
