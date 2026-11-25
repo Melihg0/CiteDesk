@@ -87,4 +87,10 @@ class Settings:
 
     # Sohbet retrieval ayarları
     RRF_K: int = 60  # Reciprocal Rank Fusion sabiti: puan = 1 / (RRF_K + sıra)
+
+    # Alıntı kontrolü (services/chat/quote_check.py)
+    QUOTE_MAX_COUNT: int = 3           # Kullanıcıya gösterilen en fazla doğrulanmış alıntı
+    QUOTE_FUZZY_RATIO: float = 0.85    # Bulanık eşleşmede en uzun ortak parça, alıntı uzunluğunun en az bu oranı olmalı
+    QUOTE_MIN_CHARS: int = 10          # Birebir bulunan alıntı için en kısa uzunluk (daha kısası reddedilir)
+    QUOTE_FUZZY_MIN_CHARS: int = 20    # Bulanık eşleşme yalnızca bu uzunluk ve üstündeki alıntılara uygulanır
 settings = Settings()

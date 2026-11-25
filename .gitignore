@@ -25,3 +25,6 @@ birlesik_kodlar*.txt
 # Editör dosyaları
 .vscode/
 .idea/
+
+# Geliştirme testleri 
+tests/

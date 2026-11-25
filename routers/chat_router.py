@@ -7,7 +7,8 @@ from pydantic import ValidationError
 from agents.prompts import format_retrieved_chunks, get_chat_system_prompt
 from core.config import settings
 from db.sqlite_db import get_document_by_ids
-from models.schemas import ChatRequest, ModelAnswer
+from models.schemas import ChatRequest, ChatResponse, ModelAnswer
+from services.chat.quote_check import build_chat_response
 from services.embedding.limiter import EmbeddingRateLimitError
 from services.embedding.service import CloudflareAPIError
 from services.embedding.quota import EmbeddingQuotaExhaustedError
@@ -18,15 +19,16 @@ router = APIRouter(prefix="/api/chat", tags=["Chat"])
 
 QUOTA_ERROR_DETAIL = "Servis şu an yoğun, lütfen sonra tekrar deneyin."
 UPSTREAM_ERROR_DETAIL = "Yapay zeka servisi geçerli bir cevap üretemedi, lütfen tekrar deneyin."
-RAG_NO_SOURCE_ANSWER = "Bu bilgi yüklenen kaynaklarda bulunmamaktadir."
+NOT_FOUND_TEXT = "Belgede bu soruyu doğrudan cevaplayan bir bölüm bulamadım."
 DOCUMENT_NOT_READY_DETAIL = "Seçilen belgelerden bazıları henüz hazır değil veya işlenemedi."
 
 
-@router.post("", response_model=ModelAnswer)
-def chat_endpoint(request: ChatRequest) -> ModelAnswer:
+@router.post("", response_model=ChatResponse)
+def chat_endpoint(request: ChatRequest) -> ChatResponse:
     """
-    Genel sohbet uç noktasi. Seçilen belgelerden ilgili chunk'lari bulur, Groq'a gönderir
-    ve kaynak gösteren doğrulanmis cevabi döndürür. Servis hatalarini HTTP koduna çevirir.
+    Genel sohbet uç noktasi. Seçilen belgelerden ilgili chunk'lari bulur, Groq'a gönderir,
+    modelin alıntılarini chunk'larda doğrular ve kaynak gösteren cevabi döndürür.
+    Servis hatalarini HTTP koduna çevirir.
     """
     if request.mode == "legal":
         raise HTTPException(status_code=400, detail="Hukuk modu henüz hazir değil.")
@@ -40,20 +42,21 @@ def chat_endpoint(request: ChatRequest) -> ModelAnswer:
     try:
         chunks: list[dict] = retrieve_relevant_chunks(request.message, documents)
         if not chunks:
-            return ModelAnswer(evidence=[], document_answer=RAG_NO_SOURCE_ANSWER, explanation="")
+            return ChatResponse(status="not_found", document_answer=NOT_FOUND_TEXT, explanation="", evidence=[])
 
         messages: list[dict] = build_chat_messages(
             system_prompt=get_chat_system_prompt(),
             context=format_retrieved_chunks(chunks, documents),
             user_message=request.message,
         )
-        return call_groq(
+        model_answer: ModelAnswer = call_groq(
             messages=messages,
             model=settings.MODEL_RAG_CHAT,
             response_model=ModelAnswer,
             max_completion_tokens=settings.RAG_CHAT_MAX_COMPLETION_TOKENS,
             temperature=settings.RAG_CHAT_TEMPERATURE,
         )
+        return build_chat_response(model_answer, chunks, documents, NOT_FOUND_TEXT)
 
     except (groq.RateLimitError, EmbeddingRateLimitError, EmbeddingQuotaExhaustedError):
         raise HTTPException(status_code=429, detail=QUOTA_ERROR_DETAIL)

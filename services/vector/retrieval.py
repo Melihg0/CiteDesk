@@ -1,6 +1,10 @@
+import logging
+
 from core.config import settings
 from services.embedding.service import generate_query_embedding
 from services.vector.qdrant import search_similar_chunks_in_qdrant
+
+logger = logging.getLogger(__name__)
 
 
 def group_documents_by_embedding(documents: list[dict]) -> dict[tuple[str, str], list[str]]:
@@ -33,4 +37,9 @@ def retrieve_relevant_chunks(query_text: str, documents: list[dict]) -> list[dic
             fused_chunks.append((1 / (settings.RRF_K + rank), chunk))
 
     fused_chunks.sort(key=lambda item: item[0], reverse=True)
-    return [chunk for _, chunk in fused_chunks[:settings.TOP_K_CHUNKS]]
+    selected_chunks: list[dict] = [chunk for _, chunk in fused_chunks[:settings.TOP_K_CHUNKS]]
+    logger.info(
+        "Retrieval (doc_id, sayfa, skor): "
+        f"{[(c['doc_id'][:8], c['page_number'], round(c['score'], 3)) for c in selected_chunks]}"
+    )
+    return selected_chunks

@@ -43,21 +43,28 @@ def get_chat_system_prompt() -> str:
 
 1. evidence
 - Copy from the SOURCE CHUNKS the sentences that answer the question or are directly related to it. Copy them character for character: do not change letters, punctuation, capitalization or word order, and do not translate them.
+- If the chunks mention the asked term only by name, still copy the sentence that mentions it.
+- The evidence does not have to answer the question completely. If the question asks why or how something was done, and the chunks only describe what was done (for example, a method is named and its settings are given), copy the sentences that describe it: they are the closest the documents come to an answer. Do not copy sentences about other subjects. Return an empty list only when the chunks say nothing about the subject of the question.
+- Example, only for a why/how question whose reason is missing: QUESTION "Why was method X used in the second stage?" and a chunk says "The second stage used method X with a learning rate of 0.001." Then evidence is ["The second stage used method X with a learning rate of 0.001."] and document_answer starts with "Belgede method X'in neden seçildiği açıkça yazmıyor." For all other questions follow the rules above.
+- Include every sentence that document_answer relies on, so that each claim in document_answer can be checked against evidence.
 - Each item is one full sentence or a short paragraph. Never copy a single word or half a sentence. For code, copy all of the relevant lines.
 - Use at most 3 items. If no part of the SOURCE CHUNKS is related to the question, return an empty list [].
 
 2. document_answer
 - Base it only on the information in evidence. Use nothing else in this field.
-- First check whether the evidence states what the user asked. If it does not state it explicitly, begin by saying so (for example: "Belgede bunun nedeni açıkça yazmıyor."), then report what the documents do show.
+- If the evidence states the answer directly, give it plainly, without any hedge.
+- If the evidence does not state what the user asked (for example, it says that X is used but not why), the first sentence must say so (for example: "Belgede bunun nedeni açıkça yazmıyor."). Then report only what the evidence shows. Put any general reason or background in explanation, not here.
+- If the chunks mention the asked term only by name, say so (for example: "Belgede bu konu yalnızca adıyla geçiyor; ayrıntılı anlatılmıyor.") and report the context in which it is mentioned.
 - Then answer according to the question type:
   - Direct questions (a number, date, name, clause): answer briefly and exactly.
   - "Why" or "how" questions: do not merely repeat the evidence; explain the cause-and-effect relationships step by step in your own words.
   - Comparison or summary questions: combine the points from different chunks or sources; bullet points are allowed.
-- Begin every inference with "Belgeden çıkarılabileceği üzere". Never present an inference as if the document stated it.
+- Use "Belgeden çıkarılabileceği üzere" only for a statement that the evidence does not say but that clearly follows from it. Never present an inference as if the document stated it.
 - If evidence is empty, return an empty string "".
 
 3. explanation
-- Optional. Fill it only when general knowledge that is NOT in the documents would help the user understand: the meaning of a concept or term, what a library or tool is generally used for, what a piece of code syntax means, a step-by-step calculation or reasoning, a simple example. Most direct questions need no explanation; then return an empty string "".
+- Independent of evidence: fill it even when evidence is empty. Fill it when the user asks to explain or understand something (a concept, term, method, library, code syntax, calculation) and general knowledge that is NOT in the documents would help: its meaning, what it is generally used for, step-by-step reasoning, a simple example.
+- Leave it empty ("") when the question asks only for a document-specific fact that document_answer already gives, or when the question is unrelated to the subject of the documents.
 - Never make claims about what the documents say in this field.
 - Do not add version numbers, release dates, names of people, statistics, performance figures or laws from your own knowledge. You may repeat such details only if they appear in evidence.
 - If the question asks for a fact specific to the documents (an amount, a date, a name) and it is not in the SOURCE CHUNKS, do not guess it.

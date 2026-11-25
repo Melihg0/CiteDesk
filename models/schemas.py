@@ -35,6 +35,22 @@ class ModelAnswer(BaseModel):
     )
 
 
+class SourceQuote(BaseModel):
+    doc_id: str
+    source_title: str
+    source_type: str
+    location: int  # PDF → sayfa no, YouTube → saniye, Web → bölüm no (anlamı source_type belirler)
+    quote: str
+
+
+class ChatResponse(BaseModel):
+    chat_id: Optional[str] = None  # Sohbet kaydı eklenince dolacak
+    status: Literal["found", "not_found", "summary"]
+    document_answer: str
+    explanation: str
+    evidence: list[SourceQuote]
+
+
 class DocumentStatusResponse(BaseModel):
     doc_id: str
     title: str
