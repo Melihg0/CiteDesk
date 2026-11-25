@@ -7,11 +7,11 @@ from fastapi import APIRouter, UploadFile, File, HTTPException
 from google.genai import errors as genai_errors
 from core.config import settings
 from models.schemas import DocumentStatusResponse
-from services.media_services import save_uploaded_pdf, get_pdf_page_count, extract_pages_from_pdf
-from services.text_service import chunk_extracted_pages
-from services.embedding_service import CloudflareAPIError, generate_document_embeddings
-from services.embedding_quota import EmbeddingQuotaExhaustedError
-from services.qdrant_service import save_document_to_qdrant
+from services.ingest.pdf import save_uploaded_pdf, get_pdf_page_count, extract_pages_from_pdf
+from services.ingest.chunking import chunk_extracted_pages
+from services.embedding.service import CloudflareAPIError, generate_document_embeddings
+from services.embedding.quota import EmbeddingQuotaExhaustedError
+from services.vector.qdrant import save_document_to_qdrant
 from db.sqlite_db import (
     save_document_record,
     mark_document_ready,
@@ -111,7 +111,7 @@ def upload_pdf_endpoint(uploaded_file: UploadFile = File(...)) -> dict:
             detail="PDF dosyasindan okunabilir metin çikarilamadi."
         )
 
-    # 3. Sayfaları parçalara (chunk) böl (text_service)
+    # 3. Sayfaları parçalara (chunk) böl (ingest/chunking)
     chunks: list[dict] = chunk_extracted_pages(pages_data)
 
     # 4. Belge kaydini 'processing' durumunda aç (sqlite_db)

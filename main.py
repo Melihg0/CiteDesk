@@ -9,7 +9,7 @@ from routers.chat_router import router as chat_router
 
 PROCESSING_INTERRUPTED_DETAIL = "Sunucu yeniden başladığı için belge işlenemedi, lütfen tekrar yükleyin."
 
-logging.basicConfig(level=logging.INFO)  # uygulama loglarını (embedding_limiter vb.) terminalde göster
+logging.basicConfig(level=logging.INFO)  # uygulama loglarını (embedding/limiter vb.) terminalde göster
 logger = logging.getLogger(__name__)
 
 @asynccontextmanager

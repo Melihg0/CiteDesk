@@ -81,7 +81,7 @@ class Settings:
 
     # Groq LLM çağrı ayarları
     RAG_CHAT_TEMPERATURE: float = 0.3           # Genel sohbet: alıntı doğruluğu için düşük
-    RAG_CHAT_MAX_COMPLETION_TOKENS: int = 1500  # Genel sohbet cevap üst sınırı (reasoning dahil)
+    RAG_CHAT_MAX_COMPLETION_TOKENS: int = 1800  # Genel sohbet cevap üst sınırı (reasoning dahil)
     RAG_CHAT_REASONING_EFFORT: str = "low"      # gpt-oss modelleri için reasoning düzeyi
     LLM_SCHEMA_RETRY_ATTEMPTS: int = 2          # JSON şema doğrulama hatasında toplam deneme sayısı
 

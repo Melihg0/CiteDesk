@@ -1,9 +1,12 @@
+import logging
+
 from groq import Groq
 from pydantic import BaseModel, ValidationError
 from tenacity import retry, retry_if_exception_type, stop_after_attempt
 
 from core.config import settings
 
+logger = logging.getLogger(__name__)
 groq_client = Groq(api_key=settings.GROQ_API_KEY)
 
 
@@ -58,6 +61,11 @@ def call_groq(
                 "strict": True,
             },
         },
+    )
+
+    logger.info(
+        f"Groq [{model}] token: giriş={response.usage.prompt_tokens}, "
+        f"çıkış={response.usage.completion_tokens}"
     )
 
     choice = response.choices[0]

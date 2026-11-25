@@ -7,15 +7,15 @@ from google.genai import types
 from agents.prompts import get_qwen_query_instruction
 from core.config import settings
 from db.sqlite_db import add_embedding_usage
-from services.embedding_limiter import take_embedding_budget
-from services.embedding_quota import (
+from services.embedding.limiter import take_embedding_budget
+from services.embedding.quota import (
     EmbeddingQuotaExhaustedError,
     get_quota_date,
     get_remaining_texts,
     is_daily_quota_error,
     select_embedding_model,
 )
-from services.text_service import count_tokens
+from services.ingest.chunking import count_tokens
 
 logger = logging.getLogger(__name__)
 gemini_client = genai.Client(api_key=settings.GEMINI_API_KEY)
@@ -200,7 +200,7 @@ def _embed_all_chunks_with_model(
 ) -> list[list[float]]:
     """
     Hazir chunk'lari vektörleştirir. Cloudflare modelinde _embed_chunks_with_cloudflare'e
-    devreder; Gemini'de global sinirlayicinin (embedding_limiter) her turda izin verdigi
+    devreder; Gemini'de global sinirlayicinin (embedding/limiter) her turda izin verdigi
     kadar chunk'lik paketlerle gönderir. Vektörleri chunk sirasiyla döndürür.
     """
     if settings.EMBEDDING_MODELS[model_name]["provider"] == "cloudflare":

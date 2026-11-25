@@ -1,6 +1,6 @@
 from core.config import settings
-from services.embedding_service import generate_query_embedding
-from services.qdrant_service import search_similar_chunks_in_qdrant
+from services.embedding.service import generate_query_embedding
+from services.vector.qdrant import search_similar_chunks_in_qdrant
 
 
 def group_documents_by_embedding(documents: list[dict]) -> dict[tuple[str, str], list[str]]:

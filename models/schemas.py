@@ -15,37 +15,23 @@ class ChatRequest(BaseModel):
     enable_web_verify: bool = False
 
 
-class QuoteReferenceLLM(BaseModel):
+class ModelAnswer(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    doc_id: str = Field(
+    # Alan sırası önemli: model JSON'u yukarıdan aşağı yazar; önce alıntıyı bulur, cevabı ona dayandırır.
+    evidence: list[str] = Field(
         ...,
-        description="The exact doc_id of the cited source chunk as provided in the context header."
+        description="Verbatim quotes copied character for character from SOURCE CHUNKS. "
+        "At most 3. Empty list if nothing is related."
     )
-    page_number: int = Field(
+    document_answer: str = Field(
         ...,
-        description="1-based page number, video timestamp in seconds, "
-        "or web section number of the cited chunk."
+        description="Turkish answer based only on evidence. Empty string if evidence is empty."
     )
-    exact_quote_prefix: str = Field(
+    explanation: str = Field(
         ...,
-        description="Verbatim first 6 to 8 words of the cited " \
-        "sentence from the source text for coordinate matching."
-    )
-
-
-class CitedChatResponse(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    answer: str = Field(
-        ...,
-        description="Comprehensive, analytical Turkish response based on the provided chunks, "
-        "ending cited sentences with [Kaynak: Kaynak_Adi - Sayfa X] or [Kaynak: Video_Adi - DK:SN]."
-    )
-    references: list[QuoteReferenceLLM] = Field(
-        ...,
-        description="List of cited sources (maximum 5). "
-        "Return an empty list [] if the answer cannot be derived from the chunks."
+        description="Optional Turkish general knowledge that is not in the documents. "
+        "Empty string if not needed."
     )
 
 
@@ -57,11 +43,3 @@ class DocumentStatusResponse(BaseModel):
     error_message: Optional[str] = None
     page_count: Optional[int] = None
     chunk_count: Optional[int] = None
-
-
-class EnrichedQuoteReference(QuoteReferenceLLM):
-    source_title: Optional[str] = None
-    source_type: Optional[str] = None
-    rects: list[list[float]] = []
-    page_width: Optional[float] = None
-    page_height: Optional[float] = None
