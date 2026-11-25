@@ -1,3 +1,4 @@
+import json
 import os
 import sqlite3
 from contextlib import contextmanager
@@ -43,8 +44,8 @@ def init_sqlite():
         """)
 
         cursor.execute("""
-            CREATE TABLE IF NOT EXISTS chat_sessions (
-                session_id TEXT PRIMARY KEY,
+            CREATE TABLE IF NOT EXISTS chats (
+                chat_id TEXT PRIMARY KEY,
                 doc_ids_json TEXT NOT NULL,
                 mode TEXT NOT NULL,
                 cumulative_summary TEXT DEFAULT '',
@@ -55,13 +56,13 @@ def init_sqlite():
         cursor.execute("""
             CREATE TABLE IF NOT EXISTS chat_messages (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
-                session_id TEXT NOT NULL,
+                chat_id TEXT NOT NULL,
                 role TEXT NOT NULL,
                 content TEXT NOT NULL,
-                references_json TEXT DEFAULT '[]',
+                references_json TEXT DEFAULT '{}',
                 is_summarized INTEGER DEFAULT 0,
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                FOREIGN KEY (session_id) REFERENCES chat_sessions (session_id)
+                FOREIGN KEY (chat_id) REFERENCES chats (chat_id)
             )
         """)
         cursor.execute("""
@@ -228,3 +229,64 @@ def add_embedding_usage(model_name: str, usage_date: str, count: int) -> None:
             (model_name, usage_date, count)
         )
         conn.commit()
+
+def get_chat(chat_id: str) -> dict | None:
+    """
+    Verilen chat_id'nin sohbet kaydini (chats tablosu) döndürür. Sohbet yoksa None döner.
+    doc_ids_json ham metin olarak gelir.
+    """
+    with get_db_connection() as conn:
+        row = conn.execute(
+            "SELECT chat_id, doc_ids_json, mode, cumulative_summary, updated_at FROM chats WHERE chat_id = ?",
+            (chat_id,)
+        ).fetchone()
+        return dict(row) if row else None
+
+def save_chat_exchange(
+        chat_id: str,
+        doc_ids: list[str],
+        mode: str,
+        user_message: str,
+        assistant_content: str,
+        references: dict,
+) -> None:
+    """
+    Bir soru-cevap çiftini tek işlemde kaydeder: sohbet yoksa olusturur (mode yalnizca
+    olusturulurken yazilir), varsa doc_ids_json ve updated_at'i günceller; sonra kullanici
+    ve asistan mesajlarini ekler. Hata olursa hiçbir sey kaydedilmez.
+    """
+    with get_db_connection() as conn:
+        conn.execute(
+            """
+            INSERT INTO chats (chat_id, doc_ids_json, mode)
+            VALUES (?, ?, ?)
+            ON CONFLICT(chat_id)
+            DO UPDATE SET doc_ids_json = excluded.doc_ids_json, updated_at = CURRENT_TIMESTAMP
+            """,
+            (chat_id, json.dumps(doc_ids), mode)
+        )
+        conn.execute(
+            "INSERT INTO chat_messages (chat_id, role, content) VALUES (?, 'user', ?)",
+            (chat_id, user_message)
+        )
+        conn.execute(
+            "INSERT INTO chat_messages (chat_id, role, content, references_json) VALUES (?, 'assistant', ?, ?)",
+            (chat_id, assistant_content, json.dumps(references, ensure_ascii=False))
+        )
+        conn.commit()
+
+def get_recent_messages(chat_id: str, limit: int) -> list[dict]:
+    """
+    Sohbetin son limit mesajini eskiden yeniye dogru sirali döndürür. Her öge
+    {"role", "content", "references"} biçimindedir; references sözlük olarak gelir.
+    """
+    with get_db_connection() as conn:
+        rows = conn.execute(
+            "SELECT role, content, references_json FROM chat_messages WHERE chat_id = ? ORDER BY id DESC LIMIT ?",
+            (chat_id, limit)
+        ).fetchall()
+
+    return [
+        {"role": row["role"], "content": row["content"], "references": json.loads(row["references_json"])}
+        for row in reversed(rows)
+    ]
