@@ -97,4 +97,9 @@ class Settings:
     # Sohbet hafızası
     CHAT_MEMORY_KEEP_MESSAGES: int = 2         # Modele hafıza olarak giden son mesaj sayısı (1 soru + 1 cevap)
     CHAT_MEMORY_MESSAGE_MAX_CHARS: int = 900   # Hafızadaki her mesajın en fazla karakter sayısı
+
+    # Soru çözümleme (küçük model, services/chat/question_rewrite.py)
+    ROUTER_MAX_COMPLETION_TOKENS: int = 500    # Soru çözümleme cevabı üst sınırı (reasoning dahil)
+    ROUTER_TEMPERATURE: float = 0.0            # Aynı mesaja hep aynı sonucu versin
+    ROUTER_MESSAGE_MAX_CHARS: int = 600        # Küçük modele giden her önceki mesajın en fazla karakter sayısı
 settings = Settings()

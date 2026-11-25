@@ -1,15 +1,11 @@
 from core.config import settings
 
 
-def format_chat_memory(messages: list[dict]) -> str:
+def format_message_lines(messages: list[dict], max_chars: int) -> list[str]:
     """
-    Sohbetin son mesajlarını (get_recent_messages çıktısı) modele giden hafıza başlığına çevirir.
-    Mesaj yoksa boş metin döndürür. Her mesaj en fazla CHAT_MEMORY_MESSAGE_MAX_CHARS karakterdir;
-    asistan mesajına varsa ek açıklaması da eklenir.
+    Sohbet mesajlarını (get_recent_messages çıktısı) "User: ..." / "Assistant: ..." satırlarına çevirir.
+    Her satırın metni en fazla max_chars karakterdir; asistan mesajına varsa ek açıklaması da eklenir.
     """
-    if not messages:
-        return ""
-
     lines: list[str] = []
     for message in messages:
         label: str = "User" if message["role"] == "user" else "Assistant"
@@ -18,7 +14,19 @@ def format_chat_memory(messages: list[dict]) -> str:
         if explanation:
             parts.append(f"Ek açıklama: {explanation}")
         text: str = " | ".join(part for part in parts if part)
-        lines.append(f"{label}: {text[:settings.CHAT_MEMORY_MESSAGE_MAX_CHARS]}")
+        lines.append(f"{label}: {text[:max_chars]}")
+    return lines
+
+
+def format_chat_memory(messages: list[dict]) -> str:
+    """
+    Sohbetin son mesajlarını modele giden hafıza başlığına çevirir.
+    Mesaj yoksa boş metin döndürür. Her mesaj en fazla CHAT_MEMORY_MESSAGE_MAX_CHARS karakterdir.
+    """
+    if not messages:
+        return ""
+
+    lines: list[str] = format_message_lines(messages, settings.CHAT_MEMORY_MESSAGE_MAX_CHARS)
 
     return (
         "CONVERSATION MEMORY (context only): Use it solely to understand what the QUESTION refers to, "
@@ -105,6 +113,23 @@ General rules:
 - Each chunk header shows its source title, type and location. For YouTube Video chunks, the text is a transcript of speech: account for the speaker's conversational flow, examples and references to things shown on screen.
 - Do not write source tags such as [Kaynak: ...] in any field; sources are shown separately.
 - Write document_answer and explanation in Turkish. Technical names (libraries, functions, parameters, terms) may stay in their original form."""
+
+def get_question_route_prompt() -> str:
+    """
+    Küçük modelin kullanacağı İngilizce talimatı döndürür: sohbetin yeni mesajını sohbetten
+    bağımsız bir arama sorusuna çevirir (search_query) ve türünü belirler (intent).
+    """
+    return """You rewrite the latest message of a document question-answering conversation so that it can be understood on its own, and you classify it. You receive RECENT MESSAGES (they may be empty) and the NEW MESSAGE.
+
+Return two fields:
+1. intent:
+- "follow_up": the new message continues from the previous answer and refers to the same passage or topic, for example "explain it more simply", "give an example", "what does that mean", "explain the second step".
+- "document_overview": the new message asks about the whole document, for example "what is this document about", "summarize it", "what is the main idea".
+- "new_question": anything else, that is, a new topic or a different part of the document. Use it when you are unsure.
+2. search_query: the NEW MESSAGE rewritten as one complete Turkish question or phrase that can be understood without the conversation. Replace pronouns and references ("it", "that", "the second one") with what they refer to, using RECENT MESSAGES. Do not add information that is not in the conversation. If the NEW MESSAGE is already self-contained, return it unchanged.
+
+RECENT MESSAGES are only for understanding references. Do not answer the question."""
+
 
 def get_qwen_query_instruction() -> str:
     """

@@ -35,6 +35,19 @@ class ModelAnswer(BaseModel):
     )
 
 
+class QuestionRoute(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    intent: Literal["new_question", "follow_up", "document_overview"] = Field(
+        ...,
+        description="Type of the new message: new_question, follow_up or document_overview."
+    )
+    search_query: str = Field(
+        ...,
+        description="The new message rewritten as one self-contained Turkish question or phrase."
+    )
+
+
 class SourceQuote(BaseModel):
     doc_id: str
     source_title: str

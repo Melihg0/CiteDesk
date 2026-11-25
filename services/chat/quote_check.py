@@ -71,19 +71,12 @@ def check_quotes(quotes: list[str], chunks: list[dict], documents: list[dict]) -
     return verified
 
 
-def build_chat_response(
-        answer: ModelAnswer,
-        chunks: list[dict],
-        documents: list[dict],
-        not_found_text: str,
-) -> ChatResponse:
+def build_chat_response(answer: ModelAnswer, verified: list[dict], not_found_text: str) -> ChatResponse:
     """
-    Modelin cevabını kullanıcıya dönen ChatResponse'a çevirir. Doğrulanan alıntı varsa "found";
-    yoksa "not_found". Alıntı yokken ek açıklama doluysa belge cevabı boş bırakılır (tek gri kutu),
-    boşsa not_found_text yazılır.
+    Modelin cevabını ve check_quotes'un doğruladığı alıntıları kullanıcıya dönen ChatResponse'a
+    çevirir. Doğrulanan alıntı varsa "found"; yoksa "not_found". Alıntı yokken ek açıklama doluysa
+    belge cevabı boş bırakılır (tek gri kutu), boşsa not_found_text yazılır.
     """
-    verified: list[dict] = check_quotes(answer.evidence, chunks, documents)
-
     if verified:
         status = "found"
         document_answer = answer.document_answer

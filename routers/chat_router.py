@@ -9,8 +9,9 @@ from pydantic import ValidationError
 from agents.prompts import format_chat_memory, format_retrieved_chunks, get_chat_system_prompt
 from core.config import settings
 from db.sqlite_db import get_chat, get_document_by_ids, get_recent_messages, save_chat_exchange
-from models.schemas import ChatRequest, ChatResponse, ModelAnswer
-from services.chat.quote_check import build_chat_response
+from models.schemas import ChatRequest, ChatResponse, ModelAnswer, QuestionRoute
+from services.chat.question_rewrite import get_previous_chunks, route_question
+from services.chat.quote_check import build_chat_response, check_quotes
 from services.embedding.limiter import EmbeddingRateLimitError
 from services.embedding.service import CloudflareAPIError
 from services.embedding.quota import EmbeddingQuotaExhaustedError
@@ -29,10 +30,12 @@ CHAT_NOT_FOUND_DETAIL = "Sohbet bulunamadı."
 @router.post("", response_model=ChatResponse)
 def chat_endpoint(request: ChatRequest) -> ChatResponse:
     """
-    Genel sohbet uç noktasi. Seçilen belgelerden ilgili chunk'lari bulur, Groq'a gönderir,
-    modelin alıntılarini chunk'larda doğrular ve kaynak gösteren cevabi döndürür. Sohbetin
-    son mesajlarini hafiza olarak ekler, cevap hazir olunca soru-cevabi kaydeder.
-    Servis hatalarini HTTP koduna çevirir; hata olursa hiçbir sey kaydedilmez.
+    Genel sohbet uç noktasi. Devam eden sohbette önce küçük model mesajin türünü belirler;
+    "follow_up" ise önceki cevabin chunk'lari kullanilir, değilse seçilen belgelerden ilgili
+    chunk'lar aranir. Chunk'lar Groq'a gönderilir, modelin alıntilari doğrulanir ve kaynak
+    gösteren cevap döndürülür. Sohbetin son mesajlari hafiza olarak eklenir, cevap hazir
+    olunca soru-cevap kaydedilir. Servis hatalarini HTTP koduna çevirir; hata olursa
+    hiçbir sey kaydedilmez.
     """
     if request.mode == "legal":
         raise HTTPException(status_code=400, detail="Hukuk modu henüz hazir değil.")
@@ -46,10 +49,25 @@ def chat_endpoint(request: ChatRequest) -> ChatResponse:
         raise HTTPException(status_code=409, detail=DOCUMENT_NOT_READY_DETAIL)
 
     chat_id: str = request.chat_id or str(uuid.uuid4())
-    memory: str = format_chat_memory(get_recent_messages(chat_id, settings.CHAT_MEMORY_KEEP_MESSAGES))
+    recent_messages: list[dict] = get_recent_messages(chat_id, settings.CHAT_MEMORY_KEEP_MESSAGES)
+    memory: str = format_chat_memory(recent_messages)
 
     try:
-        chunks: list[dict] = retrieve_relevant_chunks(request.message, documents)
+        route: QuestionRoute = (
+            route_question(request.message, recent_messages)
+            if recent_messages
+            else QuestionRoute(intent="new_question", search_query=request.message)
+        )
+        chunks: list[dict] = get_previous_chunks(recent_messages) if route.intent == "follow_up" else []
+        if not chunks:
+            search_text: str = (
+                request.message
+                if route.search_query == request.message
+                else f"{request.message} | {route.search_query}"
+            )
+            chunks = retrieve_relevant_chunks(search_text, documents)
+
+        verified: list[dict] = []
         if chunks:
             messages: list[dict] = build_chat_messages(
                 system_prompt=get_chat_system_prompt(),
@@ -64,7 +82,8 @@ def chat_endpoint(request: ChatRequest) -> ChatResponse:
                 max_completion_tokens=settings.RAG_CHAT_MAX_COMPLETION_TOKENS,
                 temperature=settings.RAG_CHAT_TEMPERATURE,
             )
-            response: ChatResponse = build_chat_response(model_answer, chunks, documents, NOT_FOUND_TEXT)
+            verified = check_quotes(model_answer.evidence, chunks, documents)
+            response: ChatResponse = build_chat_response(model_answer, verified, NOT_FOUND_TEXT)
         else:
             response = ChatResponse(status="not_found", document_answer=NOT_FOUND_TEXT, explanation="", evidence=[])
 
@@ -91,7 +110,10 @@ def chat_endpoint(request: ChatRequest) -> ChatResponse:
         references={
             "status": response.status,
             "explanation": response.explanation,
-            "evidence": [quote.model_dump() for quote in response.evidence],
+            "evidence": [
+                {**quote.model_dump(), "chunk_text": item["chunk_text"]}
+                for quote, item in zip(response.evidence, verified)
+            ],
         },
     )
     return response
