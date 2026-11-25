@@ -14,17 +14,18 @@ class LLMOutputTruncatedError(Exception):
     """Model cevabi max_completion_tokens sinirina takilip yarida kesildiğinde firlatilir."""
 
 
-def build_chat_messages(system_prompt: str, context: str, user_message: str) -> list[dict]:
+def build_chat_messages(system_prompt: str, context: str, user_message: str, memory: str = "") -> list[dict]:
     """
-    System prompt, kaynak chunk bağlami ve kullanici sorusunu alir;
-    Groq'un beklediği rol etiketli messages listesini döndürür.
+    System prompt, kaynak chunk bağlami, kullanici sorusu ve (varsa) sohbet hafizasini alir;
+    Groq'un beklediği rol etiketli messages listesini döndürür. Hafiza kaynak chunk'larin önüne konur.
     """
+    user_content: str = f"SOURCE CHUNKS:\n{context}\n\nQUESTION:\n{user_message}"
+    if memory:
+        user_content = f"{memory}\n\n{user_content}"
+
     return [
         {"role": "system", "content": system_prompt},
-        {
-            "role": "user",
-            "content": f"SOURCE CHUNKS:\n{context}\n\nQUESTION:\n{user_message}",
-        },
+        {"role": "user", "content": user_content},
     ]
 
 

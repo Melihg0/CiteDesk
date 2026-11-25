@@ -93,4 +93,8 @@ class Settings:
     QUOTE_FUZZY_RATIO: float = 0.85    # Bulanık eşleşmede en uzun ortak parça, alıntı uzunluğunun en az bu oranı olmalı
     QUOTE_MIN_CHARS: int = 10          # Birebir bulunan alıntı için en kısa uzunluk (daha kısası reddedilir)
     QUOTE_FUZZY_MIN_CHARS: int = 20    # Bulanık eşleşme yalnızca bu uzunluk ve üstündeki alıntılara uygulanır
+
+    # Sohbet hafızası
+    CHAT_MEMORY_KEEP_MESSAGES: int = 2         # Modele hafıza olarak giden son mesaj sayısı (1 soru + 1 cevap)
+    CHAT_MEMORY_MESSAGE_MAX_CHARS: int = 900   # Hafızadaki her mesajın en fazla karakter sayısı
 settings = Settings()

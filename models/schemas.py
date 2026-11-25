@@ -10,7 +10,7 @@ class ChatRequest(BaseModel):
         description="Sohbete dahil edilen kaynaklarin (PDF, YouTube, Web) doc_id listesi."
     )
     message: str
-    session_id: Optional[str] = None
+    chat_id: Optional[str] = None  # Devam eden sohbetin kimliği; boşsa yeni sohbet açılır
     mode: Literal["general", "legal"] = "general"
     enable_web_verify: bool = False
 

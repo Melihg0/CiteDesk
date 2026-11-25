@@ -1,3 +1,33 @@
+from core.config import settings
+
+
+def format_chat_memory(messages: list[dict]) -> str:
+    """
+    Sohbetin son mesajlarını (get_recent_messages çıktısı) modele giden hafıza başlığına çevirir.
+    Mesaj yoksa boş metin döndürür. Her mesaj en fazla CHAT_MEMORY_MESSAGE_MAX_CHARS karakterdir;
+    asistan mesajına varsa ek açıklaması da eklenir.
+    """
+    if not messages:
+        return ""
+
+    lines: list[str] = []
+    for message in messages:
+        label: str = "User" if message["role"] == "user" else "Assistant"
+        parts: list[str] = [message["content"]]
+        explanation: str = message["references"].get("explanation", "")
+        if explanation:
+            parts.append(f"Ek açıklama: {explanation}")
+        text: str = " | ".join(part for part in parts if part)
+        lines.append(f"{label}: {text[:settings.CHAT_MEMORY_MESSAGE_MAX_CHARS]}")
+
+    return (
+        "CONVERSATION MEMORY (context only): Use it solely to understand what the QUESTION refers to, "
+        'for example "it", "the second one" or "that clause". It is NOT a source of facts: every factual '
+        "claim and every evidence quote must still come from SOURCE CHUNKS below.\n\n"
+        "RECENT MESSAGES:\n" + "\n".join(lines)
+    )
+
+
 def format_retrieved_chunks(chunks: list[dict], documents: list[dict]) -> str:
     """
     Qdrant'tan dönen chunklari, SQLite'tan gelen belge
