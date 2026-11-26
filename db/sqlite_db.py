@@ -130,6 +130,16 @@ def mark_document_ready(doc_id: str, embedding_model: str, qdrant_collection: st
         conn.commit()
 
 
+def update_initial_summary(doc_id: str, summary: str) -> None:
+    """Belgenin ön özetini (documents.initial_summary) yazar."""
+    with get_db_connection() as conn:
+        conn.execute(
+            "UPDATE documents SET initial_summary = ? WHERE doc_id = ?",
+            (summary, doc_id)
+        )
+        conn.commit()
+
+
 def mark_document_failed(doc_id: str, error_message: str) -> None:
     """Belgenin durumunu 'failed' yapar ve kullaniciya gösterilecek hata mesajini yazar."""
     with get_db_connection() as conn:

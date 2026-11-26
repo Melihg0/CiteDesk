@@ -18,7 +18,7 @@ def route_question(message: str, recent_messages: list[dict]) -> QuestionRoute:
     soru türünü (intent) ve sohbetten bağımsız arama sorusunu (search_query) döndürür.
     Küçük model hata verirse cevabı bozmamak için mesajı olduğu gibi yeni soru sayar.
     """
-    history: str = "\n".join(format_message_lines(recent_messages, settings.ROUTER_MESSAGE_MAX_CHARS))
+    history: str = "\n".join(format_message_lines(recent_messages, settings.ROUTER_MESSAGE_MAX_CHARS)) or "(none)"
     messages: list[dict] = [
         {"role": "system", "content": get_question_route_prompt()},
         {"role": "user", "content": f"RECENT MESSAGES:\n{history}\n\nNEW MESSAGE:\n{message}"},

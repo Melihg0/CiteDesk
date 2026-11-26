@@ -10,6 +10,7 @@ from agents.prompts import format_chat_memory, format_retrieved_chunks, get_chat
 from core.config import settings
 from db.sqlite_db import get_chat, get_document_by_ids, get_recent_messages, save_chat_exchange
 from models.schemas import ChatRequest, ChatResponse, ModelAnswer, QuestionRoute
+from services.chat.document_summary import build_overview_response
 from services.chat.question_rewrite import get_previous_chunks, route_question
 from services.chat.quote_check import build_chat_response, check_quotes
 from services.embedding.limiter import EmbeddingRateLimitError
@@ -25,20 +26,23 @@ UPSTREAM_ERROR_DETAIL = "Yapay zeka servisi geçerli bir cevap üretemedi, lütf
 NOT_FOUND_TEXT = "Belgede bu soruyu doğrudan cevaplayan bir bölüm bulamadım."
 DOCUMENT_NOT_READY_DETAIL = "Seçilen belgelerden bazıları henüz hazır değil veya işlenemedi."
 CHAT_NOT_FOUND_DETAIL = "Sohbet bulunamadı."
+MESSAGE_TOO_LONG_DETAIL = f"Mesaj çok uzun, en fazla {settings.CHAT_MESSAGE_MAX_CHARS} karakter yazabilirsiniz."
 
 
 @router.post("", response_model=ChatResponse)
 def chat_endpoint(request: ChatRequest) -> ChatResponse:
     """
-    Genel sohbet uç noktasi. Devam eden sohbette önce küçük model mesajin türünü belirler;
-    "follow_up" ise önceki cevabin chunk'lari kullanilir, değilse seçilen belgelerden ilgili
-    chunk'lar aranir. Chunk'lar Groq'a gönderilir, modelin alıntilari doğrulanir ve kaynak
-    gösteren cevap döndürülür. Sohbetin son mesajlari hafiza olarak eklenir, cevap hazir
+    Genel sohbet uç noktasi. Önce küçük model mesajin türünü belirler; "document_overview" ise
+    belgelerin hazir ön özeti gösterilir, "follow_up" ise önceki cevabin chunk'lari kullanilir,
+    değilse seçilen belgelerden ilgili chunk'lar aranir. Chunk'lar Groq'a gönderilir, modelin
+    alıntilari doğrulanir ve kaynak gösteren cevap döndürülür. Sohbetin son mesajlari hafiza olarak eklenir, cevap hazir
     olunca soru-cevap kaydedilir. Servis hatalarini HTTP koduna çevirir; hata olursa
     hiçbir sey kaydedilmez.
     """
     if request.mode == "legal":
         raise HTTPException(status_code=400, detail="Hukuk modu henüz hazir değil.")
+    if len(request.message) > settings.CHAT_MESSAGE_MAX_CHARS:
+        raise HTTPException(status_code=400, detail=MESSAGE_TOO_LONG_DETAIL)
     if request.chat_id and get_chat(request.chat_id) is None:
         raise HTTPException(status_code=404, detail=CHAT_NOT_FOUND_DETAIL)
 
@@ -53,39 +57,40 @@ def chat_endpoint(request: ChatRequest) -> ChatResponse:
     memory: str = format_chat_memory(recent_messages)
 
     try:
-        route: QuestionRoute = (
-            route_question(request.message, recent_messages)
-            if recent_messages
-            else QuestionRoute(intent="new_question", search_query=request.message)
+        route: QuestionRoute = route_question(request.message, recent_messages)
+        response: ChatResponse | None = (
+            build_overview_response(documents) if route.intent == "document_overview" else None
         )
-        chunks: list[dict] = get_previous_chunks(recent_messages) if route.intent == "follow_up" else []
-        if not chunks:
-            search_text: str = (
-                request.message
-                if route.search_query == request.message
-                else f"{request.message} | {route.search_query}"
-            )
-            chunks = retrieve_relevant_chunks(search_text, documents)
-
         verified: list[dict] = []
-        if chunks:
-            messages: list[dict] = build_chat_messages(
-                system_prompt=get_chat_system_prompt(),
-                context=format_retrieved_chunks(chunks, documents),
-                user_message=request.message,
-                memory=memory,
-            )
-            model_answer: ModelAnswer = call_groq(
-                messages=messages,
-                model=settings.MODEL_RAG_CHAT,
-                response_model=ModelAnswer,
-                max_completion_tokens=settings.RAG_CHAT_MAX_COMPLETION_TOKENS,
-                temperature=settings.RAG_CHAT_TEMPERATURE,
-            )
-            verified = check_quotes(model_answer.evidence, chunks, documents)
-            response: ChatResponse = build_chat_response(model_answer, verified, NOT_FOUND_TEXT)
-        else:
-            response = ChatResponse(status="not_found", document_answer=NOT_FOUND_TEXT, explanation="", evidence=[])
+
+        if response is None:
+            chunks: list[dict] = get_previous_chunks(recent_messages) if route.intent == "follow_up" else []
+            if not chunks:
+                search_text: str = (
+                    request.message
+                    if route.search_query == request.message
+                    else f"{request.message} | {route.search_query}"
+                )
+                chunks = retrieve_relevant_chunks(search_text, documents)
+
+            if chunks:
+                messages: list[dict] = build_chat_messages(
+                    system_prompt=get_chat_system_prompt(),
+                    context=format_retrieved_chunks(chunks, documents),
+                    user_message=request.message,
+                    memory=memory,
+                )
+                model_answer: ModelAnswer = call_groq(
+                    messages=messages,
+                    model=settings.MODEL_RAG_CHAT,
+                    response_model=ModelAnswer,
+                    max_completion_tokens=settings.RAG_CHAT_MAX_COMPLETION_TOKENS,
+                    temperature=settings.RAG_CHAT_TEMPERATURE,
+                )
+                verified = check_quotes(model_answer.evidence, chunks, documents)
+                response = build_chat_response(model_answer, verified, NOT_FOUND_TEXT)
+            else:
+                response = ChatResponse(status="not_found", document_answer=NOT_FOUND_TEXT, explanation="", evidence=[])
 
     except (groq.RateLimitError, EmbeddingRateLimitError, EmbeddingQuotaExhaustedError):
         raise HTTPException(status_code=429, detail=QUOTA_ERROR_DETAIL)

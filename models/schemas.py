@@ -48,6 +48,15 @@ class QuestionRoute(BaseModel):
     )
 
 
+class DocumentSummary(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    summary: str = Field(
+        ...,
+        description="One paragraph Turkish overview of the document, 80 to 120 words."
+    )
+
+
 class SourceQuote(BaseModel):
     doc_id: str
     source_title: str

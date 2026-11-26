@@ -12,6 +12,7 @@ from services.ingest.chunking import chunk_extracted_pages
 from services.embedding.service import CloudflareAPIError, generate_document_embeddings
 from services.embedding.quota import EmbeddingQuotaExhaustedError
 from services.vector.qdrant import save_document_to_qdrant
+from services.chat.document_summary import generate_initial_summary
 from db.sqlite_db import (
     save_document_record,
     mark_document_ready,
@@ -58,12 +59,14 @@ def get_failure_message(error: Exception) -> str:
 
 def process_document_in_background(doc_id: str, pdf_path: str, title: str, chunks: list[dict]) -> None:
     """
-    Yüklenen belgenin yavas kismini arka planda yapar: embedding, Qdrant kaydi, 'ready' durumu.
-    Herhangi bir hata olursa belgeyi 'failed' yapar, hatayi log'a yazar ve PDF'i siler.
+    Yüklenen belgenin yavas kismini arka planda yapar: embedding, Qdrant kaydi, ön özet, 'ready' durumu.
+    Ön özet 'ready'den önce üretilir; böylece belge hazir göründügünde özeti de yazilmis olur.
+    Özet hatasi belgeyi bozmaz. Baska herhangi bir hata olursa belgeyi 'failed' yapar, hatayi log'a yazar ve PDF'i siler.
     """
     try:
         vectors, used_model = generate_document_embeddings(chunks, title)
         target_collection: str = save_document_to_qdrant(doc_id, chunks, vectors, used_model)
+        generate_initial_summary(doc_id, title, chunks)
         mark_document_ready(doc_id, used_model, target_collection)
     except Exception as error:
         logger.exception(f"Belge işlenemedi (doc_id={doc_id})")
