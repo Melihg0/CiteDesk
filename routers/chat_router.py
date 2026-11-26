@@ -1,3 +1,4 @@
+import logging
 import uuid
 
 import groq
@@ -6,12 +7,12 @@ from fastapi import APIRouter, HTTPException
 from google.genai import errors as genai_errors
 from pydantic import ValidationError
 
-from agents.prompts import format_chat_memory, format_retrieved_chunks, get_chat_system_prompt
+from agents.prompts import format_chat_memory, format_contextual_question, format_retrieved_chunks, get_chat_system_prompt
 from core.config import settings
 from db.sqlite_db import get_chat, get_document_by_ids, get_recent_messages, save_chat_exchange
 from models.schemas import ChatRequest, ChatResponse, ModelAnswer, QuestionRoute
 from services.chat.document_summary import build_overview_response
-from services.chat.question_rewrite import get_previous_chunks, route_question
+from services.chat.question_rewrite import build_search_text, get_previous_chunks, route_question
 from services.chat.quote_check import build_chat_response, check_quotes
 from services.embedding.limiter import EmbeddingRateLimitError
 from services.embedding.service import CloudflareAPIError
@@ -20,13 +21,37 @@ from services.llm_service import LLMOutputTruncatedError, build_chat_messages, c
 from services.vector.retrieval import retrieve_relevant_chunks
 
 router = APIRouter(prefix="/api/chat", tags=["Chat"])
+logger = logging.getLogger(__name__)
 
 QUOTA_ERROR_DETAIL = "Servis şu an yoğun, lütfen sonra tekrar deneyin."
 UPSTREAM_ERROR_DETAIL = "Yapay zeka servisi geçerli bir cevap üretemedi, lütfen tekrar deneyin."
 NOT_FOUND_TEXT = "Belgede bu soruyu doğrudan cevaplayan bir bölüm bulamadım."
 DOCUMENT_NOT_READY_DETAIL = "Seçilen belgelerden bazıları henüz hazır değil veya işlenemedi."
 CHAT_NOT_FOUND_DETAIL = "Sohbet bulunamadı."
+MESSAGE_EMPTY_DETAIL = "Mesaj boş olamaz."
 MESSAGE_TOO_LONG_DETAIL = f"Mesaj çok uzun, en fazla {settings.CHAT_MESSAGE_MAX_CHARS} karakter yazabilirsiniz."
+
+
+def generate_answer(chunks: list[dict], documents: list[dict], question: str, memory: str) -> tuple[ChatResponse, list[dict]]:
+    """
+    Chunk'ları, soruyu ve hafızayı büyük modele gönderir, alıntıları doğrular.
+    Kullanıcıya dönecek cevabı ve doğrulanan alıntıları döndürür.
+    """
+    messages: list[dict] = build_chat_messages(
+        system_prompt=get_chat_system_prompt(),
+        context=format_retrieved_chunks(chunks, documents),
+        user_message=question,
+        memory=memory,
+    )
+    model_answer: ModelAnswer = call_groq(
+        messages=messages,
+        model=settings.MODEL_RAG_CHAT,
+        response_model=ModelAnswer,
+        max_completion_tokens=settings.RAG_CHAT_MAX_COMPLETION_TOKENS,
+        temperature=settings.RAG_CHAT_TEMPERATURE,
+    )
+    verified: list[dict] = check_quotes(model_answer.evidence, chunks, documents)
+    return build_chat_response(model_answer, verified, NOT_FOUND_TEXT), verified
 
 
 @router.post("", response_model=ChatResponse)
@@ -41,6 +66,8 @@ def chat_endpoint(request: ChatRequest) -> ChatResponse:
     """
     if request.mode == "legal":
         raise HTTPException(status_code=400, detail="Hukuk modu henüz hazir değil.")
+    if not request.message.strip():
+        raise HTTPException(status_code=400, detail=MESSAGE_EMPTY_DETAIL)
     if len(request.message) > settings.CHAT_MESSAGE_MAX_CHARS:
         raise HTTPException(status_code=400, detail=MESSAGE_TOO_LONG_DETAIL)
     if request.chat_id and get_chat(request.chat_id) is None:
@@ -64,33 +91,44 @@ def chat_endpoint(request: ChatRequest) -> ChatResponse:
         verified: list[dict] = []
 
         if response is None:
-            chunks: list[dict] = get_previous_chunks(recent_messages) if route.intent == "follow_up" else []
+            is_follow_up: bool = route.intent == "follow_up"
+            previous_question: str | None = (
+                next((m["content"] for m in reversed(recent_messages) if m["role"] == "user"), None)
+                if is_follow_up else None
+            )
+            question: str = (
+                format_contextual_question(request.message, route.search_query) if is_follow_up else request.message
+            )
+            search_text: str = build_search_text(request.message, route.search_query, previous_question)
+
+            # Belge seçimi sohbet sırasında değişebilir: yalnızca şu an seçili belgelerin önceki chunk'ları kullanılır
+            chunks: list[dict] = [
+                chunk for chunk in (get_previous_chunks(recent_messages) if is_follow_up else [])
+                if chunk["doc_id"] in request.doc_ids
+            ]
+            used_previous_chunks: bool = bool(chunks)
             if not chunks:
-                search_text: str = (
-                    request.message
-                    if route.search_query == request.message
-                    else f"{request.message} | {route.search_query}"
-                )
                 chunks = retrieve_relevant_chunks(search_text, documents)
 
             if chunks:
-                messages: list[dict] = build_chat_messages(
-                    system_prompt=get_chat_system_prompt(),
-                    context=format_retrieved_chunks(chunks, documents),
-                    user_message=request.message,
-                    memory=memory,
-                )
-                model_answer: ModelAnswer = call_groq(
-                    messages=messages,
-                    model=settings.MODEL_RAG_CHAT,
-                    response_model=ModelAnswer,
-                    max_completion_tokens=settings.RAG_CHAT_MAX_COMPLETION_TOKENS,
-                    temperature=settings.RAG_CHAT_TEMPERATURE,
-                )
-                verified = check_quotes(model_answer.evidence, chunks, documents)
-                response = build_chat_response(model_answer, verified, NOT_FOUND_TEXT)
+                response, verified = generate_answer(chunks, documents, question, memory)
             else:
                 response = ChatResponse(status="not_found", document_answer=NOT_FOUND_TEXT, explanation="", evidence=[])
+
+            # Devam sorusu önceki chunk'larla cevapsız kaldıysa belgede bir kez aranır; olmazsa ilk cevap korunur
+            if used_previous_chunks and response.status == "not_found":
+                logger.info("Devam sorusu cevapsız kaldı, belgede aranıyor")
+                try:
+                    new_chunks: list[dict] = retrieve_relevant_chunks(search_text, documents)
+                    if new_chunks:
+                        retry_response, retry_verified = generate_answer(new_chunks, documents, question, memory)
+                        if retry_response.status == "found":
+                            response, verified = retry_response, retry_verified
+                except (
+                    groq.APIError, genai_errors.APIError, CloudflareAPIError, EmbeddingRateLimitError,
+                    EmbeddingQuotaExhaustedError, ValidationError, LLMOutputTruncatedError, httpx.HTTPError,
+                ) as error:
+                    logger.warning(f"Yedek arama başarısız, ilk cevap dönülüyor: {error!r}")
 
     except (groq.RateLimitError, EmbeddingRateLimitError, EmbeddingQuotaExhaustedError):
         raise HTTPException(status_code=429, detail=QUOTA_ERROR_DETAIL)

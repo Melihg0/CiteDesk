@@ -38,6 +38,15 @@ def route_question(message: str, recent_messages: list[dict]) -> QuestionRoute:
         return QuestionRoute(intent="new_question", search_query=message)
 
 
+def build_search_text(message: str, search_query: str, previous_question: str | None = None) -> str:
+    """
+    Aramaya (embedding) gidecek metni kurar: önceki soru (verildiyse), mesaj ve yeniden yazılmış soru.
+    Boş ve tekrar eden parçaları atar, kalanları " | " ile birleştirir.
+    """
+    parts: list[str] = [part for part in (previous_question, message, search_query) if part]
+    return " | ".join(dict.fromkeys(parts))
+
+
 def get_previous_chunks(recent_messages: list[dict]) -> list[dict]:
     """
     Son mesaj bir asistan cevabıysa, o cevabın kayıtlı kanıtlarından tekrarsız chunk'ları

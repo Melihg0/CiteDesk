@@ -36,6 +36,16 @@ def format_chat_memory(messages: list[dict]) -> str:
     )
 
 
+def format_contextual_question(message: str, search_query: str) -> str:
+    """
+    Devam sorusunda büyük modele gidecek soru metnini kurar: asıl mesaj, altında küçük modelin
+    sohbet bağlamıyla yeniden yazdığı hali. İkisi aynıysa yalnızca mesaj döner.
+    """
+    if not search_query or search_query == message:
+        return message
+    return f"{message}\n\nQUESTION WITH CONVERSATION CONTEXT (rewritten):\n{search_query}"
+
+
 def format_retrieved_chunks(chunks: list[dict], documents: list[dict]) -> str:
     """
     Qdrant'tan dönen chunklari, SQLite'tan gelen belge
@@ -143,7 +153,8 @@ Rules:
 2. Say what kind of document it is (for example thesis, report, presentation, article, contract, lecture notes), what it is about, and its main parts or findings.
 3. Use only information that appears in the excerpts. Do not add facts, numbers or names that are not in them.
 4. Do not mention the excerpts and do not say that the overview is based on excerpts.
-5. If the excerpts are too short or unclear to describe the document, write a shorter summary of what is clearly visible."""
+5. If the excerpts are too short or unclear to describe the document, write a shorter summary of what is clearly visible.
+6. The text may come from slides or tables, where numbers and labels appear out of order. Include a number only if the surrounding sentence clearly states what it counts; otherwise leave it out."""
 
 
 def get_qwen_query_instruction() -> str:
