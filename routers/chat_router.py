@@ -32,13 +32,15 @@ MESSAGE_EMPTY_DETAIL = "Mesaj boş olamaz."
 MESSAGE_TOO_LONG_DETAIL = f"Mesaj çok uzun, en fazla {settings.CHAT_MESSAGE_MAX_CHARS} karakter yazabilirsiniz."
 
 
-def generate_answer(chunks: list[dict], documents: list[dict], question: str, memory: str) -> tuple[ChatResponse, list[dict]]:
+def generate_answer(
+    chunks: list[dict], documents: list[dict], question: str, memory: str, language: str
+) -> tuple[ChatResponse, list[dict]]:
     """
-    Chunk'ları, soruyu ve hafızayı büyük modele gönderir, alıntıları doğrular.
+    Chunk'ları, soruyu ve hafızayı büyük modele gönderir (cevap language dilinde), alıntıları doğrular.
     Kullanıcıya dönecek cevabı ve doğrulanan alıntıları döndürür.
     """
     messages: list[dict] = build_chat_messages(
-        system_prompt=get_chat_system_prompt(),
+        system_prompt=get_chat_system_prompt(language),
         context=format_retrieved_chunks(chunks, documents),
         user_message=question,
         memory=memory,
@@ -111,7 +113,7 @@ def chat_endpoint(request: ChatRequest) -> ChatResponse:
                 chunks = retrieve_relevant_chunks(search_text, documents)
 
             if chunks:
-                response, verified = generate_answer(chunks, documents, question, memory)
+                response, verified = generate_answer(chunks, documents, question, memory, route.language)
             else:
                 response = ChatResponse(status="not_found", document_answer=NOT_FOUND_TEXT, explanation="", evidence=[])
 
@@ -121,7 +123,9 @@ def chat_endpoint(request: ChatRequest) -> ChatResponse:
                 try:
                     new_chunks: list[dict] = retrieve_relevant_chunks(search_text, documents)
                     if new_chunks:
-                        retry_response, retry_verified = generate_answer(new_chunks, documents, question, memory)
+                        retry_response, retry_verified = generate_answer(
+                            new_chunks, documents, question, memory, route.language
+                        )
                         if retry_response.status == "found":
                             response, verified = retry_response, retry_verified
                 except (

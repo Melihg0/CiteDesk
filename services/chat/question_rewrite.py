@@ -15,8 +15,9 @@ logger = logging.getLogger(__name__)
 def route_question(message: str, recent_messages: list[dict]) -> QuestionRoute:
     """
     Sohbetin yeni mesajını son mesajlarla birlikte küçük modele gönderir; modelin verdiği
-    soru türünü (intent) ve sohbetten bağımsız arama sorusunu (search_query) döndürür.
-    Küçük model hata verirse cevabı bozmamak için mesajı olduğu gibi yeni soru sayar.
+    soru türünü (intent), sohbetten bağımsız arama sorusunu (search_query) ve mesajın dilini
+    (language) döndürür. Küçük model hata verirse cevabı bozmamak için mesajı olduğu gibi yeni soru
+    sayar; dil boş (bilinmiyor) kalır.
     """
     history: str = "\n".join(format_message_lines(recent_messages, settings.ROUTER_MESSAGE_MAX_CHARS)) or "(none)"
     messages: list[dict] = [
@@ -31,11 +32,13 @@ def route_question(message: str, recent_messages: list[dict]) -> QuestionRoute:
             max_completion_tokens=settings.ROUTER_MAX_COMPLETION_TOKENS,
             temperature=settings.ROUTER_TEMPERATURE,
         )
-        logger.info(f"Soru çözümleme: intent={route.intent}, search_query={route.search_query!r}")
+        logger.info(
+            f"Soru çözümleme: intent={route.intent}, language={route.language}, search_query={route.search_query!r}"
+        )
         return route
     except (groq.APIError, ValidationError, LLMOutputTruncatedError, httpx.HTTPError) as error:
         logger.warning(f"Soru çözümleme başarısız, normal aramaya geçiliyor: {error!r}")
-        return QuestionRoute(intent="new_question", search_query=message)
+        return QuestionRoute(intent="new_question", search_query=message, language="")
 
 
 def build_search_text(message: str, search_query: str, previous_question: str | None = None) -> str:

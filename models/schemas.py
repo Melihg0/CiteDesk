@@ -26,11 +26,11 @@ class ModelAnswer(BaseModel):
     )
     document_answer: str = Field(
         ...,
-        description="Turkish answer based only on evidence. Empty string if evidence is empty."
+        description="Answer based only on evidence, in the requested language. Empty string if evidence is empty."
     )
     explanation: str = Field(
         ...,
-        description="Optional Turkish general knowledge that is not in the documents. "
+        description="Optional general knowledge that is not in the documents, in the requested language. "
         "Empty string if not needed."
     )
 
@@ -44,7 +44,11 @@ class QuestionRoute(BaseModel):
     )
     search_query: str = Field(
         ...,
-        description="The new message rewritten as one self-contained Turkish question or phrase."
+        description="The new message rewritten as one self-contained question or phrase, in its own language."
+    )
+    language: str = Field(
+        ...,
+        description="English name of the language of the new message, for example Turkish or English."
     )
 
 

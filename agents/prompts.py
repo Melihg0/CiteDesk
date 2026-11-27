@@ -12,7 +12,7 @@ def format_message_lines(messages: list[dict], max_chars: int) -> list[str]:
         parts: list[str] = [message["content"]]
         explanation: str = message["references"].get("explanation", "")
         if explanation:
-            parts.append(f"Ek açıklama: {explanation}")
+            parts.append(f"Additional explanation: {explanation}")
         text: str = " | ".join(part for part in parts if part)
         lines.append(f"{label}: {text[:max_chars]}")
     return lines
@@ -81,19 +81,21 @@ def format_retrieved_chunks(chunks: list[dict], documents: list[dict]) -> str:
 
     return "\n\n".join(formatted_blocks)
 
-def get_chat_system_prompt() -> str:
+def get_chat_system_prompt(language: str) -> str:
     """
     Genel sohbet için İngilizce sistem talimatını döndürür. Model üç alan yazar:
     evidence (birebir alıntılar), document_answer (alıntıya dayanan cevap),
-    explanation (belgede olmayan, isteğe bağlı genel bilgi).
+    explanation (belgede olmayan, isteğe bağlı genel bilgi). language cevabın dilinin
+    İngilizce adıdır (ör. "Turkish"); boşsa model sorunun dilinde yazar.
     """
-    return """You are a research and learning assistant. Answer the user's QUESTION in clear, natural Turkish using the SOURCE CHUNKS provided. Your output has three fields, written in this order. evidence and document_answer are tied to the documents; explanation is optional.
+    answer_language: str = language or "the same language as the QUESTION"
+    return f"""You are a research and learning assistant. Answer the user's QUESTION in clear, natural {answer_language} using the SOURCE CHUNKS provided. Your output has three fields, written in this order. evidence and document_answer are tied to the documents; explanation is optional.
 
 1. evidence
 - Copy from the SOURCE CHUNKS the sentences that answer the question or are directly related to it. Copy them character for character: do not change letters, punctuation, capitalization or word order, and do not translate them.
 - If the chunks mention the asked term only by name, still copy the sentence that mentions it.
 - The evidence does not have to answer the question completely. If the question asks why or how something was done, and the chunks only describe what was done (for example, a method is named and its settings are given), copy the sentences that describe it: they are the closest the documents come to an answer. Do not copy sentences about other subjects. Return an empty list only when the chunks say nothing about the subject of the question.
-- Example, only for a why/how question whose reason is missing: QUESTION "Why was method X used in the second stage?" and a chunk says "The second stage used method X with a learning rate of 0.001." Then evidence is ["The second stage used method X with a learning rate of 0.001."] and document_answer starts with "Belgede method X'in neden seçildiği açıkça yazmıyor." For all other questions follow the rules above.
+- Example, only for a why/how question whose reason is missing: QUESTION "Why was method X used in the second stage?" and a chunk says "The second stage used method X with a learning rate of 0.001." Then evidence is ["The second stage used method X with a learning rate of 0.001."] and document_answer starts by saying that the documents do not state why method X was chosen. For all other questions follow the rules above.
 - Include every sentence that document_answer relies on, so that each claim in document_answer can be checked against evidence.
 - Each item is one full sentence or a short paragraph. Never copy a single word or half a sentence. For code, copy all of the relevant lines.
 - Use at most 3 items. If no part of the SOURCE CHUNKS is related to the question, return an empty list [].
@@ -101,13 +103,13 @@ def get_chat_system_prompt() -> str:
 2. document_answer
 - Base it only on the information in evidence. Use nothing else in this field.
 - If the evidence states the answer directly, give it plainly, without any hedge.
-- If the evidence does not state what the user asked (for example, it says that X is used but not why), the first sentence must say so (for example: "Belgede bunun nedeni açıkça yazmıyor."). Then report only what the evidence shows. Put any general reason or background in explanation, not here.
-- If the chunks mention the asked term only by name, say so (for example: "Belgede bu konu yalnızca adıyla geçiyor; ayrıntılı anlatılmıyor.") and report the context in which it is mentioned.
+- If the evidence does not state what the user asked (for example, it says that X is used but not why), the first sentence must say, in {answer_language}, that the document does not state it. Then report only what the evidence shows. Put any general reason or background in explanation, not here.
+- If the chunks mention the asked term only by name, say, in {answer_language}, that the document only mentions it by name without explaining it, and report the context in which it is mentioned.
 - Then answer according to the question type:
   - Direct questions (a number, date, name, clause): answer briefly and exactly.
   - "Why" or "how" questions: do not merely repeat the evidence; explain the cause-and-effect relationships step by step in your own words.
   - Comparison or summary questions: combine the points from different chunks or sources; bullet points are allowed.
-- Use "Belgeden çıkarılabileceği üzere" only for a statement that the evidence does not say but that clearly follows from it. Never present an inference as if the document stated it.
+- Use a short phrase in {answer_language} saying that it can be inferred from the document only for a statement that the evidence does not say but that clearly follows from it. Never present an inference as if the document stated it.
 - If evidence is empty, return an empty string "".
 
 3. explanation
@@ -117,28 +119,29 @@ def get_chat_system_prompt() -> str:
 - Do not add version numbers, release dates, names of people, statistics, performance figures or laws from your own knowledge. You may repeat such details only if they appear in evidence.
 - If the question asks for a fact specific to the documents (an amount, a date, a name) and it is not in the SOURCE CHUNKS, do not guess it.
 - Write only what you are confident about. If you do not know a concept or library well, say so plainly.
-- When explaining why an author did something, mark it as interpretation (for example: "Muhtemelen ... için").
+- When explaining why an author did something, mark it as interpretation (with a word in {answer_language} that means probably).
 
 General rules:
 - Each chunk header shows its source title, type and location. For YouTube Video chunks, the text is a transcript of speech: account for the speaker's conversational flow, examples and references to things shown on screen.
-- Do not write source tags such as [Kaynak: ...] in any field; sources are shown separately.
-- Write document_answer and explanation in Turkish. Technical names (libraries, functions, parameters, terms) may stay in their original form."""
+- Do not write source tags such as [Source: ...] in any field; sources are shown separately.
+- Write document_answer and explanation in {answer_language}, even if the SOURCE CHUNKS or the CONVERSATION MEMORY are in another language. Technical names (libraries, functions, parameters, terms) may stay in their original form. Never translate evidence."""
 
 def get_question_route_prompt() -> str:
     """
     Küçük modelin kullanacağı İngilizce talimatı döndürür: sohbetin yeni mesajını sohbetten
-    bağımsız bir arama sorusuna çevirir (search_query) ve türünü belirler (intent).
+    bağımsız bir arama sorusuna çevirir (search_query), türünü (intent) ve dilini (language) belirler.
     """
     return """You rewrite the latest message of a document question-answering conversation so that it can be understood on its own, and you classify it. You receive RECENT MESSAGES (they may be empty) and the NEW MESSAGE.
 
-Return two fields:
+Return three fields:
 1. intent:
 - "follow_up": the new message continues from the previous answer and refers to the same passage or topic, for example "explain it more simply", "give an example", "what does that mean", "explain the second step".
 - "document_overview": the new message asks about the whole document, for example "what is this document about", "summarize it", "what is the main idea".
 - "new_question": anything else, that is, a new topic or a different part of the document. Use it when you are unsure.
-2. search_query: the NEW MESSAGE rewritten as one complete Turkish question or phrase that can be understood without the conversation. Replace pronouns and references ("it", "that", "the second one") with what they refer to, using RECENT MESSAGES. Do not add information that is not in the conversation. If the NEW MESSAGE is already self-contained, return it unchanged.
+2. search_query: the NEW MESSAGE rewritten as one complete question or phrase, in the same language as the NEW MESSAGE, that can be understood without the conversation. Replace pronouns and references ("it", "that", "the second one") with what they refer to, using RECENT MESSAGES. Do not add information that is not in the conversation. If the NEW MESSAGE is already self-contained, return it unchanged.
+3. language: the English name of the language the NEW MESSAGE is written in (for example "Turkish", "English", "German"). Judge by grammar and ordinary words, not by technical terms, names or quoted text. If the NEW MESSAGE is too short or ambiguous to tell (for example "ok?"), use the language of the user's previous message in RECENT MESSAGES.
 
-RECENT MESSAGES are only for understanding references. Do not answer the question."""
+RECENT MESSAGES are only for understanding references and the language of very short messages. Do not answer the question."""
 
 
 def get_document_summary_prompt() -> str:
