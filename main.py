@@ -34,5 +34,5 @@ app.include_router(chat_router)
 
 @app.get("/")
 def read_root():
-    return {"message": "Welcome to the AgentDesk API!", "version": settings.VERSION}
+    return {"message": "Welcome to the CiteDesk API!", "version": settings.VERSION}
 

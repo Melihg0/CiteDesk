@@ -2,7 +2,7 @@ import os
 from dotenv import load_dotenv
 load_dotenv()
 class Settings:
-    PROJECT_NAME = "AgentDesk API"
+    PROJECT_NAME = "CiteDesk API"
     VERSION = "1.0.0"
     GROQ_API_KEY = os.getenv("GROQ_API_KEY")
     GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
@@ -14,7 +14,7 @@ class Settings:
     EMBEDDING_MODELS: dict[str, dict] = {
         "gemini-embedding-2": {
             "provider": "gemini",
-            "collection": "prod_agentdesk_gemini_2",
+            "collection": "prod_citedesk_gemini_2",
             "dimension": 1536,
             "task_format": "prefix",     # görev bilgisi metnin başına yazılır
             "tokens_per_minute": 26500,  # Gemini 30.000 TPM sınırının güvenlik payıyla hali
@@ -23,7 +23,7 @@ class Settings:
         },
         "gemini-embedding-001": {
             "provider": "gemini",
-            "collection": "prod_agentdesk_gemini_001",
+            "collection": "prod_citedesk_gemini_001",
             "dimension": 1536,
             "task_format": "task_type",  # görev bilgisi EmbedContentConfig.task_type ile gider
             "tokens_per_minute": 26500,
@@ -32,7 +32,7 @@ class Settings:
         },
         "@cf/qwen/qwen3-embedding-0.6b": {
             "provider": "cloudflare",
-            "collection": "prod_agentdesk_qwen3_06b",
+            "collection": "prod_citedesk_qwen3_06b",
             "dimension": 1024,
             "task_format": "instruction",  # sorguya görev cümlesi eklenir, belgeye hiçbir şey eklenmez
         },
@@ -59,7 +59,7 @@ class Settings:
     MODEL_ROUTER_QUIZ: str = "openai/gpt-oss-20b"    # Otonom Router, Quiz & Hafıza Özeti
     MODEL_WHISPER: str = "whisper-large-v3"          # YouTube Ses Transkripsiyonu
     # Database and file paths
-    SQLITE_DB_PATH: str = os.path.join("db", "agentdesk.db")
+    SQLITE_DB_PATH: str = os.path.join("db", "citedesk.db")
     UPLOAD_DIR: str = "uploads"
     MAX_PDF_PAGES: int = 100  # PDF başına en fazla sayfa (VISION 2.1); embedding'den önce kontrol edilir
     UPLOAD_MAX_PARALLEL_JOBS: int = 2  # Aynı anda arka planda işlenen en fazla yükleme; fazlası sırada "processing" bekler
