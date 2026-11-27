@@ -98,6 +98,7 @@ class Settings:
     CHAT_MEMORY_KEEP_MESSAGES: int = 2         # Modele hafıza olarak giden son mesaj sayısı (1 soru + 1 cevap)
     CHAT_MEMORY_MESSAGE_MAX_CHARS: int = 900   # Hafızadaki her mesajın en fazla karakter sayısı
     CHAT_MESSAGE_MAX_CHARS: int = 2000         # Kullanıcı mesajının en fazla karakter sayısı (~300 kelime)
+    CHAT_MAX_DOCUMENTS: int = 5                # Bir sohbette birlikte seçilebilecek en fazla belge
 
     # Soru çözümleme (küçük model, services/chat/question_rewrite.py)
     ROUTER_MAX_COMPLETION_TOKENS: int = 800    # Soru çözümleme cevabı üst sınırı (reasoning dahil)
@@ -108,4 +109,6 @@ class Settings:
     SUMMARY_MAX_INPUT_CHARS: int = 12000       # Özete giren seçki metninin en fazla karakteri (~3.600 token; küçük modelin 8.000 TPM sınırı için)
     SUMMARY_TEMPERATURE: float = 0.2           # Özet için düşük; yaratıcılık istenmiyor
     SUMMARY_MAX_COMPLETION_TOKENS: int = 600   # Özet cevabı üst sınırı (reasoning dahil; özet ~200 token)
+    TRANSLATE_TEMPERATURE: float = 0.0         # Çeviride yaratıcılık istenmiyor
+    TRANSLATE_MAX_COMPLETION_TOKENS: int = 2000  # CHAT_MAX_DOCUMENTS özetin tek çağrıda çevirisi (reasoning dahil)
 settings = Settings()

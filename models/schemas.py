@@ -55,9 +55,23 @@ class QuestionRoute(BaseModel):
 class DocumentSummary(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
+    # Alan sırası önemli: model önce dili belirler, sonra özeti o dilde yazar.
+    language: str = Field(
+        ...,
+        description="English name of the language of the excerpts, for example Turkish or English."
+    )
     summary: str = Field(
         ...,
-        description="One paragraph Turkish overview of the document, 80 to 120 words."
+        description="One paragraph overview in that language, 80 to 120 words."
+    )
+
+
+class SummaryTranslation(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    translations: list[str] = Field(
+        ...,
+        description="One translation per input text, in the same order, in the requested language."
     )
 
 

@@ -30,6 +30,7 @@ DOCUMENT_NOT_READY_DETAIL = "Seçilen belgelerden bazıları henüz hazır deği
 CHAT_NOT_FOUND_DETAIL = "Sohbet bulunamadı."
 MESSAGE_EMPTY_DETAIL = "Mesaj boş olamaz."
 MESSAGE_TOO_LONG_DETAIL = f"Mesaj çok uzun, en fazla {settings.CHAT_MESSAGE_MAX_CHARS} karakter yazabilirsiniz."
+TOO_MANY_DOCUMENTS_DETAIL = f"Bir sohbette en fazla {settings.CHAT_MAX_DOCUMENTS} belge seçebilirsiniz."
 
 
 def generate_answer(
@@ -72,6 +73,8 @@ def chat_endpoint(request: ChatRequest) -> ChatResponse:
         raise HTTPException(status_code=400, detail=MESSAGE_EMPTY_DETAIL)
     if len(request.message) > settings.CHAT_MESSAGE_MAX_CHARS:
         raise HTTPException(status_code=400, detail=MESSAGE_TOO_LONG_DETAIL)
+    if len(set(request.doc_ids)) > settings.CHAT_MAX_DOCUMENTS:
+        raise HTTPException(status_code=400, detail=TOO_MANY_DOCUMENTS_DETAIL)
     if request.chat_id and get_chat(request.chat_id) is None:
         raise HTTPException(status_code=404, detail=CHAT_NOT_FOUND_DETAIL)
 
@@ -88,7 +91,7 @@ def chat_endpoint(request: ChatRequest) -> ChatResponse:
     try:
         route: QuestionRoute = route_question(request.message, recent_messages)
         response: ChatResponse | None = (
-            build_overview_response(documents) if route.intent == "document_overview" else None
+            build_overview_response(documents, route.language) if route.intent == "document_overview" else None
         )
         verified: list[dict] = []
 

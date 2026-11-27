@@ -147,17 +147,26 @@ RECENT MESSAGES are only for understanding references and the language of very s
 def get_document_summary_prompt() -> str:
     """
     Küçük modelin belge ön özetini yazarken kullanacağı İngilizce talimatı döndürür.
-    Model belgeden seçilmiş parçaları görür ve tek paragraflık Türkçe özet yazar.
+    Model belgeden seçilmiş parçaları görür; belgenin dilini ve o dilde tek paragraflık özet yazar.
     """
     return """You write a short overview of a document from selected excerpts. The excerpts are taken at evenly spaced positions from the beginning to the end of the document, so the overview must describe the whole document, not only the first excerpts.
+Return two fields in this order: language (the English name of the language of the excerpts), then summary.
 
 Rules:
-1. Write the summary in Turkish, as one paragraph of 80 to 120 words.
+1. Write the summary in that language, as one paragraph of 80 to 120 words. Judge the language by most of the running text in the excerpts, not by the document title, technical terms, names or references. Do not write in English unless that language is English.
 2. Say what kind of document it is (for example thesis, report, presentation, article, contract, lecture notes), what it is about, and its main parts or findings.
 3. Use only information that appears in the excerpts. Do not add facts, numbers or names that are not in them.
 4. Do not mention the excerpts and do not say that the overview is based on excerpts.
 5. If the excerpts are too short or unclear to describe the document, write a shorter summary of what is clearly visible.
 6. The text may come from slides or tables, where numbers and labels appear out of order. Include a number only if the surrounding sentence clearly states what it counts; otherwise leave it out."""
+
+
+def get_summary_translation_prompt(language: str) -> str:
+    """
+    Hazır belge özetlerini çevirirken küçük modele giden İngilizce talimatı döndürür.
+    language hedef dilin İngilizce adıdır (ör. "English").
+    """
+    return f"""You translate short document overviews. You receive numbered TEXTS. Translate each text into {language}. Return them in the field translations, one item per text, in the same order, without the numbers. Keep the meaning, all numbers, names and technical terms. Do not add, remove, merge or comment on anything."""
 
 
 def get_qwen_query_instruction() -> str:

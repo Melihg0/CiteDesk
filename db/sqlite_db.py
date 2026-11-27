@@ -35,6 +35,7 @@ def init_sqlite():
                 embedding_model TEXT,
                 qdrant_collection TEXT,
                 initial_summary TEXT,
+                summary_language TEXT,
                 status TEXT NOT NULL DEFAULT 'processing',
                 error_message TEXT,
                 page_count INTEGER,
@@ -130,12 +131,12 @@ def mark_document_ready(doc_id: str, embedding_model: str, qdrant_collection: st
         conn.commit()
 
 
-def update_initial_summary(doc_id: str, summary: str) -> None:
-    """Belgenin ön özetini (documents.initial_summary) yazar."""
+def update_initial_summary(doc_id: str, summary: str, language: str) -> None:
+    """Belgenin ön özetini ve özetin dilini (initial_summary, summary_language) yazar."""
     with get_db_connection() as conn:
         conn.execute(
-            "UPDATE documents SET initial_summary = ? WHERE doc_id = ?",
-            (summary, doc_id)
+            "UPDATE documents SET initial_summary = ?, summary_language = ? WHERE doc_id = ?",
+            (summary, language, doc_id)
         )
         conn.commit()
 
@@ -193,6 +194,7 @@ def get_document_by_ids(doc_ids: list[str]) -> list[dict]:
                 embedding_model,
                 qdrant_collection,
                 initial_summary,
+                summary_language,
                 status,
                 error_message,
                 page_count,
