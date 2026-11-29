@@ -174,6 +174,21 @@ def fail_stale_processing_documents(error_message: str) -> int:
         conn.commit()
         return cursor.rowcount
 
+def list_documents() -> list[dict]:
+    """
+    Tüm belgeleri (her durumdakileri) en yeni üstte olacak şekilde döndürür.
+    """
+    with get_db_connection() as conn:
+        rows = conn.execute(
+            """
+            SELECT doc_id, title, source_type, status, error_message, page_count, chunk_count
+            FROM documents
+            ORDER BY created_at DESC, rowid DESC
+            """
+        ).fetchall()
+        return [dict(row) for row in rows]
+
+
 def get_document_by_ids(doc_ids: list[str]) -> list[dict]:
     """
     Belge kimliğine göre SQLite documents tablosundan belge kayitlarini getirir.
@@ -253,6 +268,29 @@ def get_chat(chat_id: str) -> dict | None:
             (chat_id,)
         ).fetchone()
         return dict(row) if row else None
+
+def list_chats(limit: int) -> list[dict]:
+    """
+    Sohbetleri son etkinliğe göre en yeni üstte döndürür. Her öğe: chat_id, doc_ids_json (ham metin),
+    updated_at, title (sohbetin ilk kullanıcı mesajı) ve message_count.
+    """
+    with get_db_connection() as conn:
+        rows = conn.execute(
+            """
+            SELECT
+                c.chat_id,
+                c.doc_ids_json,
+                c.updated_at,
+                (SELECT m.content FROM chat_messages m
+                 WHERE m.chat_id = c.chat_id AND m.role = 'user' ORDER BY m.id LIMIT 1) AS title,
+                (SELECT COUNT(*) FROM chat_messages m WHERE m.chat_id = c.chat_id) AS message_count
+            FROM chats c
+            ORDER BY c.updated_at DESC, c.rowid DESC
+            LIMIT ?
+            """,
+            (limit,)
+        ).fetchall()
+        return [dict(row) for row in rows]
 
 def save_chat_exchange(
         chat_id: str,

@@ -4,6 +4,7 @@ import uuid
 from concurrent.futures import ThreadPoolExecutor
 import httpx
 from fastapi import APIRouter, UploadFile, File, HTTPException
+from fastapi.responses import FileResponse
 from google.genai import errors as genai_errors
 from core.config import settings
 from models.schemas import DocumentStatusResponse
@@ -19,6 +20,7 @@ from db.sqlite_db import (
     mark_document_failed,
     get_document_by_ids,
     count_documents_by_status,
+    list_documents,
 )
 
 router = APIRouter(prefix="/api/documents", tags=["Documents"])
@@ -30,6 +32,7 @@ QUOTA_ERROR_DETAIL = "Servis şu an yoğun, lütfen sonra tekrar deneyin."
 UPSTREAM_ERROR_DETAIL = "Belge işleme servisi yanıt vermedi, lütfen tekrar deneyin."
 UNEXPECTED_ERROR_DETAIL = "Belge işlenirken beklenmeyen bir hata oluştu, lütfen tekrar deneyin."
 DOCUMENT_NOT_FOUND_DETAIL = "Belge bulunamadı."
+PDF_NOT_FOUND_DETAIL = "PDF dosyası bulunamadı."
 UPLOAD_QUEUE_FULL_DETAIL = "Şu an çok fazla belge işleniyor, lütfen birkaç dakika sonra tekrar deneyin."
 
 # Arka plan işleri bu havuzda çalışır: aynı anda en fazla UPLOAD_MAX_PARALLEL_JOBS yükleme işlenir
@@ -139,6 +142,35 @@ def upload_pdf_endpoint(uploaded_file: UploadFile = File(...)) -> dict:
         "total_pages": page_count,
         "total_chunks": len(chunks)
     }
+
+
+@router.get("", response_model=list[DocumentStatusResponse])
+def list_documents_endpoint() -> list[dict]:
+    """Tüm belgeleri durumlarıyla, en yeni üstte döndürür. Arayüzün belge listesi bunu kullanır."""
+    return list_documents()
+
+
+@router.get("/{doc_id}/pdf", response_class=FileResponse)
+def get_document_pdf_endpoint(doc_id: str) -> FileResponse:
+    """
+    Belgenin PDF dosyasını tarayıcıda açılacak biçimde (inline) döndürür.
+    Belge yoksa, PDF değilse ya da dosya diskte yoksa (ör. başarısız belge) 404 verir.
+    """
+    documents: list[dict] = get_document_by_ids([doc_id])
+    if not documents:
+        raise HTTPException(status_code=404, detail=DOCUMENT_NOT_FOUND_DETAIL)
+
+    # Yol kayıttan değil, save_uploaded_pdf'in adlandırma kuralından kurulur (Windows/Linux ayracı farkı olmasın)
+    pdf_path: str = os.path.join(settings.UPLOAD_DIR, f"{doc_id}_{documents[0]['title']}")
+    if documents[0]["source_type"] != "pdf" or not os.path.isfile(pdf_path):
+        raise HTTPException(status_code=404, detail=PDF_NOT_FOUND_DETAIL)
+
+    return FileResponse(
+        pdf_path,
+        media_type="application/pdf",
+        filename=documents[0]["title"],
+        content_disposition_type="inline",
+    )
 
 
 @router.get("/{doc_id}", response_model=DocumentStatusResponse)

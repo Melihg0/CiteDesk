@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>CiteDesk · Kaynak gösteren belge asistanı</title>
+  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Source+Serif+4:ital,wght@0,400;0,600;1,400&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/static/style.css?v=5">
+</head>
+<body>
+  <div class="app" id="app">
+
+    <!-- Sol: marka, yükleme, belge listesi -->
+    <aside class="sidebar" id="sidebar">
+      <!-- Kapalı kenar: yalnızca ikon şeridi -->
+      <nav class="rail">
+        <span class="brand-mark"><i data-lucide="quote"></i></span>
+        <button class="rail-btn" id="railExpand" type="button" data-tip="Kenarı aç"><i data-lucide="panel-left-open"></i></button>
+        <button class="rail-btn" id="railNewChat" type="button" data-tip="Yeni sohbet"><i data-lucide="message-square-plus"></i></button>
+        <button class="rail-btn" id="railUpload" type="button" data-tip="PDF yükle"><i data-lucide="cloud-upload"></i></button>
+        <span class="rail-count" id="railCount" data-tip="Seçili belge">0</span>
+      </nav>
+
+      <!-- Açık kenar -->
+      <div class="sidebar-full">
+      <div class="brand">
+        <span class="brand-mark"><i data-lucide="quote"></i></span>
+        <div class="brand-text">
+          <div class="brand-name">CiteDesk</div>
+          <div class="brand-tag">Kaynak gösteren asistan</div>
+        </div>
+        <button class="icon-btn collapse-btn" id="collapseBtn" type="button" title="Kenarı kapat">
+          <i data-lucide="panel-left-close"></i>
+        </button>
+      </div>
+
+      <button class="btn btn-ghost new-chat" id="newChatBtn" type="button">
+        <i data-lucide="message-square-plus"></i> Yeni sohbet
+      </button>
+
+      <label class="dropzone" id="dropzone">
+        <input type="file" accept="application/pdf,.pdf" id="fileInput" hidden>
+        <span class="dz-icon"><i data-lucide="cloud-upload"></i></span>
+        <span class="dz-text">
+          <span class="dz-title">PDF yükle</span>
+          <span class="dz-sub">Tıkla ya da sürükle · en fazla 100 sayfa</span>
+        </span>
+      </label>
+
+      <!-- Sekmeler: seçili liste kenarın bütün yüksekliğini kullanır -->
+      <div class="tabs" role="tablist">
+        <button class="tab active" id="tabDocs" type="button" role="tab" data-tab="docs">
+          <i data-lucide="files"></i> Belgeler <span class="tab-count" id="selCount">0/5</span>
+        </button>
+        <button class="tab" id="tabChats" type="button" role="tab" data-tab="chats">
+          <i data-lucide="messages-square"></i> Sohbetler <span class="tab-count" id="chatCount">0</span>
+        </button>
+      </div>
+      <ul class="doc-list" id="docList"></ul>
+      <ul class="chat-list" id="chatList" hidden></ul>
+
+      <div class="sidebar-foot">
+        <i data-lucide="badge-check"></i>
+        <span>Alıntılar belgede birebir doğrulanır; doğrulanamayan alıntı gösterilmez.</span>
+      </div>
+      </div>
+    </aside>
+
+    <!-- Orta: sohbet -->
+    <main class="chat">
+      <header class="chat-head">
+        <button class="icon-btn only-mobile" id="menuBtn" type="button" title="Belgeler">
+          <i data-lucide="panel-left"></i>
+        </button>
+        <div class="chips" id="selectedChips"></div>
+      </header>
+
+      <section class="messages" id="messages">
+        <div class="thread" id="thread"></div>
+      </section>
+
+      <footer class="composer">
+        <div class="composer-box" id="composerBox">
+          <textarea id="input" rows="1" maxlength="2000" placeholder="Önce soldan bir belge seçin"></textarea>
+          <div class="composer-row">
+            <span class="char-count" id="charCount">0 / 2000</span>
+            <button class="send-btn" id="sendBtn" type="button" disabled title="Gönder (Enter)">
+              <i data-lucide="arrow-up"></i>
+            </button>
+          </div>
+        </div>
+        <p class="disclaimer">Kaynak kartları belgeden birebir alıntıdır; <b>açıklama</b> kutusu modelin genel bilgisidir.</p>
+      </footer>
+    </main>
+
+    <!-- Sağ: PDF görüntüleyici (kanıttaki sayfa düğmesiyle açılır) -->
+    <aside class="viewer" id="viewer" aria-hidden="true">
+      <div class="viewer-head">
+        <span class="viewer-icon"><i data-lucide="file-text"></i></span>
+        <div class="viewer-meta">
+          <div class="viewer-title" id="viewerTitle">Belge</div>
+          <div class="viewer-page" id="viewerPage"></div>
+        </div>
+        <a class="icon-btn" id="viewerExternal" target="_blank" rel="noopener" title="Yeni sekmede aç">
+          <i data-lucide="external-link"></i>
+        </a>
+        <button class="icon-btn" id="viewerClose" type="button" title="Kapat">
+          <i data-lucide="x"></i>
+        </button>
+      </div>
+      <div class="viewer-body" id="viewerBody"></div>
+    </aside>
+  </div>
+
+  <div class="toasts" id="toasts"></div>
+
+  <script src="https://unpkg.com/lucide@1.84.0/dist/umd/lucide.min.js"></script>
+  <script src="/static/app.js?v=5"></script>
+</body>
+</html>

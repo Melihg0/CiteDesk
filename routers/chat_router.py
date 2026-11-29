@@ -1,3 +1,4 @@
+import json
 import logging
 import uuid
 
@@ -9,8 +10,10 @@ from pydantic import ValidationError
 
 from agents.prompts import format_chat_memory, format_contextual_question, format_retrieved_chunks, get_chat_system_prompt
 from core.config import settings
-from db.sqlite_db import get_chat, get_document_by_ids, get_recent_messages, save_chat_exchange
-from models.schemas import ChatRequest, ChatResponse, ModelAnswer, QuestionRoute
+from db.sqlite_db import get_chat, get_document_by_ids, get_recent_messages, list_chats, save_chat_exchange
+from models.schemas import (
+    ChatHistoryMessage, ChatHistoryResponse, ChatListItem, ChatRequest, ChatResponse, ModelAnswer, QuestionRoute,
+)
 from services.chat.document_summary import build_overview_response
 from services.chat.question_rewrite import build_search_text, get_previous_chunks, route_question
 from services.chat.quote_check import build_chat_response, check_quotes
@@ -55,6 +58,48 @@ def generate_answer(
     )
     verified: list[dict] = check_quotes(model_answer.evidence, chunks, documents)
     return build_chat_response(model_answer, verified, NOT_FOUND_TEXT), verified
+
+
+@router.get("", response_model=list[ChatListItem])
+def list_chats_endpoint() -> list[ChatListItem]:
+    """Geçmiş sohbetleri (başlık = ilk soru) en yeni üstte döndürür. Modele gidilmez."""
+    return [
+        ChatListItem(
+            chat_id=chat["chat_id"],
+            title=chat["title"] or "",
+            doc_ids=json.loads(chat["doc_ids_json"]),
+            updated_at=chat["updated_at"],
+            message_count=chat["message_count"],
+        )
+        for chat in list_chats(settings.CHAT_LIST_LIMIT)
+    ]
+
+
+@router.get("/{chat_id}", response_model=ChatHistoryResponse)
+def get_chat_history_endpoint(chat_id: str) -> ChatHistoryResponse:
+    """
+    Bir sohbetin kayıtlı mesajlarını, asistan cevaplarının durumu, açıklaması ve kanıtlarıyla döndürür.
+    Kanıtlardaki chunk metni şemada olmadığı için kullanıcıya gitmez. Sohbet yoksa 404.
+    """
+    chat: dict | None = get_chat(chat_id)
+    if chat is None:
+        raise HTTPException(status_code=404, detail=CHAT_NOT_FOUND_DETAIL)
+
+    messages: list[dict] = get_recent_messages(chat_id, settings.CHAT_HISTORY_MAX_MESSAGES)
+    return ChatHistoryResponse(
+        chat_id=chat_id,
+        doc_ids=json.loads(chat["doc_ids_json"]),
+        messages=[
+            ChatHistoryMessage(
+                role=message["role"],
+                content=message["content"],
+                status=message["references"].get("status"),
+                explanation=message["references"].get("explanation", ""),
+                evidence=message["references"].get("evidence", []),
+            )
+            for message in messages
+        ],
+    )
 
 
 @router.post("", response_model=ChatResponse)

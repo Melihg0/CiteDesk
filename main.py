@@ -1,5 +1,8 @@
 import logging
+import os
 from fastapi import FastAPI
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 from contextlib import asynccontextmanager
 from core.config import settings
 from db.sqlite_db import init_sqlite, fail_stale_processing_documents
@@ -31,8 +34,11 @@ app = FastAPI(
 )
 app.include_router(document_router)
 app.include_router(chat_router)
+# Arayüz dosyaları /static altında; /api/* adresleriyle çakışmaz
+app.mount("/static", StaticFiles(directory=settings.STATIC_DIR), name="static")
 
-@app.get("/")
-def read_root():
-    return {"message": "Welcome to the CiteDesk API!", "version": settings.VERSION}
+@app.get("/", include_in_schema=False)
+def read_root() -> FileResponse:
+    """Arayüzün ana sayfasını (static/index.html) döndürür."""
+    return FileResponse(os.path.join(settings.STATIC_DIR, "index.html"))
 

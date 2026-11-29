@@ -91,6 +91,28 @@ class ChatResponse(BaseModel):
     evidence: list[SourceQuote]
 
 
+class ChatListItem(BaseModel):
+    chat_id: str
+    title: str          # sohbetin ilk kullanıcı mesajı
+    doc_ids: list[str]
+    updated_at: str     # SQLite CURRENT_TIMESTAMP (UTC), ör. "2026-11-29 10:09:45"
+    message_count: int
+
+
+class ChatHistoryMessage(BaseModel):
+    role: Literal["user", "assistant"]
+    content: str        # kullanıcı mesajı ya da asistanın document_answer'ı
+    status: Optional[Literal["found", "not_found", "summary"]] = None  # yalnızca asistan mesajında
+    explanation: str = ""
+    evidence: list[SourceQuote] = []
+
+
+class ChatHistoryResponse(BaseModel):
+    chat_id: str
+    doc_ids: list[str]
+    messages: list[ChatHistoryMessage]
+
+
 class DocumentStatusResponse(BaseModel):
     doc_id: str
     title: str

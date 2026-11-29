@@ -61,6 +61,7 @@ class Settings:
     # Database and file paths
     SQLITE_DB_PATH: str = os.path.join("db", "citedesk.db")
     UPLOAD_DIR: str = "uploads"
+    STATIC_DIR: str = "static"  # Arayüz dosyaları (index.html, style.css, app.js); main.py /static'e bağlar
     MAX_PDF_PAGES: int = 100  # PDF başına en fazla sayfa (VISION 2.1); embedding'den önce kontrol edilir
     UPLOAD_MAX_PARALLEL_JOBS: int = 2  # Aynı anda arka planda işlenen en fazla yükleme; fazlası sırada "processing" bekler
     UPLOAD_MAX_PENDING_DOCUMENTS: int = 15  # "processing" durumundaki (çalışan + sırada bekleyen) en fazla belge; dolunca yükleme 429
@@ -99,6 +100,8 @@ class Settings:
     CHAT_MEMORY_MESSAGE_MAX_CHARS: int = 900   # Hafızadaki her mesajın en fazla karakter sayısı
     CHAT_MESSAGE_MAX_CHARS: int = 2000         # Kullanıcı mesajının en fazla karakter sayısı (~300 kelime)
     CHAT_MAX_DOCUMENTS: int = 5                # Bir sohbette birlikte seçilebilecek en fazla belge
+    CHAT_LIST_LIMIT: int = 30                  # Geçmiş sohbetler listesinde gösterilen en fazla sohbet
+    CHAT_HISTORY_MAX_MESSAGES: int = 200       # Eski sohbet açılınca döndürülen en fazla mesaj
 
     # Soru çözümleme (küçük model, services/chat/question_rewrite.py)
     ROUTER_MAX_COMPLETION_TOKENS: int = 800    # Soru çözümleme cevabı üst sınırı (reasoning dahil)
