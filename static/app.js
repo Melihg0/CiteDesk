@@ -11,7 +11,7 @@ const SUGGESTIONS = [
   { icon: "list-checks", text: "Ana bulgular ve sonuçlar neler?" },
   { icon: "flask-conical", text: "Hangi yöntem kullanılmış?" },
 ];
-// "Örnek ver" kaldırıldı (29.11): prompt'ta örnek kuralı yok, cevabı tekrar ediyordu; bkz. docs/ileride/acik_konular.md
+// "Örnek ver" düğmesi yok: prompt'ta örnek kuralı olmadığı için cevabı tekrar ediyordu
 const FOLLOW_UPS = [
   { icon: "wand-sparkles", text: "Daha basit anlat" },
 ];
@@ -626,7 +626,7 @@ function openViewer(docId, title, page) {
   els.viewerPage.textContent = page > 1 ? `Sayfa ${page}` : "Belge";
   els.viewerExternal.href = `${url}#page=${page}`;
   state.viewer = { docId, page };
-  // PDF ilk açıldığında kenar kendiliğinden kapanır (karar 29.11: A); önceki durum saklanır
+  // PDF ilk açıldığında kenar kendiliğinden kapanır; önceki durum saklanır
   if (!els.app.classList.contains("viewer-open")) {
     state.sidebarBeforeViewer = state.sidebarCollapsed;
     state.sidebarCollapsed = true;
