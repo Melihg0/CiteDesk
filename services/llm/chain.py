@@ -55,7 +55,8 @@ def call_llm(
             attempted = True
             try:
                 result: BaseModel = _try_model(
-                    model, thinking, messages, response_model, max_completion_tokens, temperature, timeout_seconds
+                    chain_name, model, thinking, messages, response_model, max_completion_tokens,
+                    temperature, timeout_seconds,
                 )
             except ModelCallError as error:
                 _record_failure(model, error.reason)
@@ -68,6 +69,7 @@ def call_llm(
 
 
 def _try_model(
+    chain_name: str,
     model: str,
     thinking: str,
     messages: list[dict],
@@ -81,7 +83,7 @@ def _try_model(
         model, messages, response_model, max_completion_tokens, temperature, thinking, timeout_seconds
     )
     _record_reply(model)
-    logger.info(f"LLM [{model}] token: giriş={reply.input_tokens}, çıkış={reply.output_tokens}")
+    logger.info(f"LLM [{model}] ({chain_name}) token: giriş={reply.input_tokens}, çıkış={reply.output_tokens}")
     if reply.problem:
         raise ModelCallError(FailureReason.BAD_OUTPUT, reply.problem)
     try:
