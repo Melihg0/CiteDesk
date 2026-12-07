@@ -2,7 +2,7 @@ from fastapi import APIRouter, File, UploadFile
 from fastapi.responses import FileResponse
 
 from models.schemas import DocumentStatusResponse
-from services.sources.documents import get_document, get_pdf_file, list_all_documents
+from services.sources.library import get_document, get_pdf_file, list_all_documents
 from services.sources.pipeline import upload_pdf
 
 router = APIRouter(prefix="/api/documents", tags=["Documents"])

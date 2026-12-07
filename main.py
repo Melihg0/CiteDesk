@@ -23,7 +23,7 @@ from db.connection import init_sqlite
 from db.qdrant_db import init_qdrant
 from routers.chat_router import router as chat_router
 from routers.document_router import router as document_router
-from services.sources.documents import fail_interrupted_documents
+from services.sources.library import fail_interrupted_documents
 from services.sources.pipeline import shutdown_processing
 
 # Uygulama hatalarının HTTP durum kodları; alt sınıf listede yoksa en yakın üst sınıfın kodu geçerlidir
