@@ -5,7 +5,7 @@ from contextlib import contextmanager
 import httpx
 from qdrant_client.common.client_exceptions import ResourceExhaustedResponse
 from qdrant_client.http.exceptions import ApiException
-from qdrant_client.http.models import MatchAny, PointStruct, Filter, FieldCondition
+from qdrant_client.http.models import MatchAny, PointStruct, Filter, FieldCondition, FilterSelector
 
 from core.config import settings
 from core.errors import ServiceBusyError, VectorStoreError
@@ -84,6 +84,25 @@ def save_document_to_qdrant(
         )
 
     return target_collection
+
+
+def delete_document_points(doc_id: str, collection_name: str | None) -> None:
+    """
+    Tek bir belgenin noktalarını siler. Koleksiyonu belli değilse (yarım kalmış ya da başarısız belge)
+    bütün koleksiyonlarda yalnızca bu doc_id aranır. Boş doc_id reddedilir.
+    """
+    if not doc_id:
+        # Filtresiz ya da boş filtreli silme bütün koleksiyonu hedefler
+        raise ValueError("doc_id boş olamaz.")
+
+    collections: list[str] = (
+        [collection_name] if collection_name
+        else [model["collection"] for model in settings.EMBEDDING_MODELS.values()]
+    )
+    doc_filter = Filter(must=[FieldCondition(key="doc_id", match=MatchAny(any=[doc_id]))])
+    with _translate_qdrant_errors():
+        for name in collections:
+            qdrant_client.delete(collection_name=name, points_selector=FilterSelector(filter=doc_filter), wait=True)
 
 # =====================================================================
 # 3. ADIM: SORU VEKTÖRÜNE EN YAKIN PARÇALARI QDRANT'TAN ÇEKME

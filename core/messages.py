@@ -23,6 +23,15 @@ MESSAGES: dict[str, dict[str, str]] = {
         "tr": "Arama servisine şu an ulaşılamıyor, lütfen tekrar deneyin.",
         "en": "The search service is unavailable right now, please try again.",
     },
+    # Kullanım sınırları
+    "limit_uploads": {
+        "tr": "24 saatlik belge yükleme hakkınız doldu ({limit} belge). Yaklaşık {hours} saat sonra tekrar deneyin.",
+        "en": "You have used your {limit} document uploads for 24 hours. Try again in about {hours} h.",
+    },
+    "limit_questions": {
+        "tr": "24 saatlik soru hakkınız doldu ({limit} soru). Yaklaşık {hours} saat sonra tekrar deneyin.",
+        "en": "You have used your {limit} questions for 24 hours. Try again in about {hours} h.",
+    },
     # Sohbet
     "legal_mode_unavailable": {
         "tr": "Hukuk modu henüz hazir değil.",
@@ -80,6 +89,10 @@ MESSAGES: dict[str, dict[str, str]] = {
     "pdf_no_text": {
         "tr": "PDF dosyasindan okunabilir metin çikarilamadi.",
         "en": "No readable text could be extracted from the PDF.",
+    },
+    "document_processing": {
+        "tr": "Belge hâlâ işleniyor; işlem bitince silebilirsiniz.",
+        "en": "The document is still being processed; you can delete it when it is done.",
     },
     "upload_queue_full": {
         "tr": "Şu an çok fazla belge işleniyor, lütfen birkaç dakika sonra tekrar deneyin.",

@@ -113,6 +113,19 @@ class ChatHistoryResponse(BaseModel):
     messages: list[ChatHistoryMessage]
 
 
+class QuotaInfo(BaseModel):
+    limit: int
+    remaining: int
+    reset_in_seconds: Optional[int] = None  # kalan hakkın bir artmasına kalan süre; kullanım yoksa boş
+
+
+class SessionResponse(BaseModel):
+    limits_enabled: bool
+    window_hours: int
+    uploads: QuotaInfo
+    questions: QuotaInfo
+
+
 class DocumentStatusResponse(BaseModel):
     doc_id: str
     title: str

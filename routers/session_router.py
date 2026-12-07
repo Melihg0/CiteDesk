@@ -1,0 +1,53 @@
+"""Oturumun HTTP tarafı: cookie'yi okuyup yazan ara katman, diğer router'ların bağımlılıkları ve oturum endpoint'i."""
+from collections.abc import Awaitable, Callable
+
+from fastapi import APIRouter, Depends, Request, Response
+from fastapi.concurrency import run_in_threadpool
+
+from core.config import settings
+from models.schemas import SessionResponse
+from services.session.lifecycle import resolve_session
+from services.session.limits import get_usage, normalize_ip
+
+router = APIRouter(prefix="/api/session", tags=["Session"])
+
+
+async def attach_session(request: Request, call_next: Callable[[Request], Awaitable[Response]]) -> Response:
+    """
+    Her /api isteğine bir oturum bağlar ve cookie'nin ömrünü uzatır. Cookie burada yazıldığı için
+    hata cevaplarında ve dosya cevaplarında da gider.
+    """
+    if not request.url.path.startswith("/api/"):
+        return await call_next(request)
+
+    session_id: str = await run_in_threadpool(resolve_session, request.cookies.get(settings.SESSION_COOKIE_NAME))
+    request.state.session_id = session_id
+    response: Response = await call_next(request)
+    response.set_cookie(
+        settings.SESSION_COOKIE_NAME,
+        session_id,
+        max_age=settings.SESSION_TTL_SECONDS,
+        httponly=True,
+        secure=settings.SESSION_COOKIE_SECURE,
+        samesite="lax",
+    )
+    response.headers["Cache-Control"] = "private"  # oturuma özel cevaplar ortak önbellekte tutulmasın
+    return response
+
+
+def get_session_id(request: Request) -> str:
+    """İsteğin oturum kimliği (attach_session yazar)."""
+    return request.state.session_id
+
+
+def get_client_ip(request: Request) -> str:
+    """Sınır sayacında kullanılan istemci adresi."""
+    return normalize_ip(request.client.host if request.client else None)
+
+
+@router.get("", response_model=SessionResponse)
+def get_session_endpoint(
+    session_id: str = Depends(get_session_id), client_ip: str = Depends(get_client_ip)
+) -> dict:
+    """Kalan yükleme ve soru haklarını döndürür. Arayüz açılışta çağırır; oturum da böylece açılır."""
+    return get_usage(session_id, client_ip)

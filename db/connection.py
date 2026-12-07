@@ -28,8 +28,17 @@ def init_sqlite() -> None:
 
     with get_db_connection() as conn:
         conn.execute("""
+            CREATE TABLE IF NOT EXISTS sessions (
+                session_id TEXT PRIMARY KEY,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                last_seen_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            )
+        """)
+        # Oturumdan belgeye zincirleme silme yok: önce Qdrant noktaları ve dosya silinir, kayıt en son
+        conn.execute("""
             CREATE TABLE IF NOT EXISTS documents (
                 doc_id TEXT PRIMARY KEY,
+                session_id TEXT NOT NULL REFERENCES sessions (session_id),
                 title TEXT NOT NULL,
                 source_type TEXT NOT NULL,
                 source_path_or_url TEXT,
@@ -47,9 +56,11 @@ def init_sqlite() -> None:
         conn.execute("""
             CREATE TABLE IF NOT EXISTS chats (
                 chat_id TEXT PRIMARY KEY,
+                session_id TEXT NOT NULL REFERENCES sessions (session_id),
                 doc_ids_json TEXT NOT NULL,
                 mode TEXT NOT NULL,
                 cumulative_summary TEXT DEFAULT '',
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
                 updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
             )
         """)
@@ -62,7 +73,7 @@ def init_sqlite() -> None:
                 references_json TEXT DEFAULT '{}',
                 is_summarized INTEGER DEFAULT 0,
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                FOREIGN KEY (chat_id) REFERENCES chats (chat_id)
+                FOREIGN KEY (chat_id) REFERENCES chats (chat_id) ON DELETE CASCADE
             )
         """)
         conn.execute("""
@@ -73,4 +84,7 @@ def init_sqlite() -> None:
                 PRIMARY KEY (model_name, usage_date)
             )
         """)
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_documents_session ON documents (session_id)")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_chats_session ON chats (session_id)")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_chat_messages_chat ON chat_messages (chat_id)")
         conn.commit()

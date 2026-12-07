@@ -23,6 +23,9 @@ from db.connection import init_sqlite
 from db.qdrant_db import init_qdrant
 from routers.chat_router import router as chat_router
 from routers.document_router import router as document_router
+from routers.session_router import attach_session
+from routers.session_router import router as session_router
+from services.session.lifecycle import start_cleanup, stop_cleanup
 from services.sources.library import fail_interrupted_documents
 from services.sources.pipeline import shutdown_processing
 
@@ -48,7 +51,11 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     if stale_count:
         logger.warning(f"{stale_count} belge 'işleniyor' durumunda kalmıştı, 'hata' yapıldı.")
     init_qdrant()
+    # Yarım kalan belgeler 'hata' yapıldıktan sonra başlar; geliştirmede kapalıdır
+    if settings.CLEANUP_ENABLED:
+        start_cleanup()
     yield
+    stop_cleanup()
     shutdown_processing()
     logger.info("Sırada bekleyen belge işleri iptal edildi.")
 
@@ -56,8 +63,12 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 app = FastAPI(
     title=settings.PROJECT_NAME,
     version=settings.VERSION,
-    lifespan=lifespan
+    lifespan=lifespan,
+    docs_url="/docs" if settings.API_DOCS_ENABLED else None,
+    redoc_url="/redoc" if settings.API_DOCS_ENABLED else None,
+    openapi_url="/openapi.json" if settings.API_DOCS_ENABLED else None,
 )
+app.middleware("http")(attach_session)
 
 
 @app.exception_handler(AppError)
@@ -74,6 +85,7 @@ def handle_app_error(request: Request, error: AppError) -> JSONResponse:
 
 app.include_router(document_router)
 app.include_router(chat_router)
+app.include_router(session_router)
 # Arayüz dosyaları /static altında; /api/* adresleriyle çakışmaz
 app.mount("/static", StaticFiles(directory=settings.STATIC_DIR), name="static")
 

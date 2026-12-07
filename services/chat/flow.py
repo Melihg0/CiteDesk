@@ -21,10 +21,10 @@ from services.vector.retrieval import retrieve_relevant_chunks
 logger = logging.getLogger(__name__)
 
 
-def validate_chat_request(request: ChatRequest) -> list[dict]:
+def validate_chat_request(request: ChatRequest, session_id: str) -> list[dict]:
     """
     Modellere gitmeden önceki kontroller: mod, mesaj, belge sayısı, sohbetin ve belgelerin varlığı
-    ve hazır olması. Seçili belgelerin kayıtlarını döndürür.
+    ve hazır olması. Başka oturumun kaydı yokmuş gibi davranılır. Seçili belgelerin kayıtlarını döndürür.
     """
     if request.mode == "legal":
         raise InvalidInputError("legal_mode_unavailable")
@@ -34,10 +34,10 @@ def validate_chat_request(request: ChatRequest) -> list[dict]:
         raise InvalidInputError("message_too_long", limit=settings.CHAT_MESSAGE_MAX_CHARS)
     if len(set(request.doc_ids)) > settings.CHAT_MAX_DOCUMENTS:
         raise InvalidInputError("too_many_documents", limit=settings.CHAT_MAX_DOCUMENTS)
-    if request.chat_id and get_chat(request.chat_id) is None:
+    if request.chat_id and get_chat(request.chat_id, session_id) is None:
         raise NotFoundError("chat_not_found")
 
-    documents: list[dict] = get_documents_by_ids(request.doc_ids)
+    documents: list[dict] = get_documents_by_ids(request.doc_ids, session_id)
     if len(documents) != len(set(request.doc_ids)):
         raise NotFoundError("sources_not_found")
     if any(doc["status"] != settings.DOC_STATUS_READY for doc in documents):
@@ -45,7 +45,7 @@ def validate_chat_request(request: ChatRequest) -> list[dict]:
     return documents
 
 
-def answer_chat(request: ChatRequest, documents: list[dict]) -> ChatResponse:
+def answer_chat(request: ChatRequest, session_id: str, documents: list[dict]) -> ChatResponse:
     """
     Kontrolleri geçmiş isteği cevaplar. Önce küçük model mesajın türünü belirler; "document_overview"
     ise belgelerin hazır ön özeti gösterilir, değilse chunk'lardan cevap üretilir. Sohbetin son mesajları
@@ -63,8 +63,12 @@ def answer_chat(request: ChatRequest, documents: list[dict]) -> ChatResponse:
         response, verified = _answer_from_chunks(request, documents, route, recent_messages)
 
     response.chat_id = chat_id
+    # Cevap üretilirken silinen sohbet kayıtla geri gelmesin
+    if request.chat_id and get_chat(chat_id, session_id) is None:
+        raise NotFoundError("chat_not_found")
     save_chat_exchange(
         chat_id=chat_id,
+        session_id=session_id,
         doc_ids=request.doc_ids,
         mode=request.mode,
         user_message=request.message,

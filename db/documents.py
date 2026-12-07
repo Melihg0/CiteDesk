@@ -5,6 +5,7 @@ from db.connection import get_db_connection
 
 def save_document_record(
         doc_id: str,
+        session_id: str,
         title: str,
         source_type: str,
         source_path_or_url: str,
@@ -20,16 +21,18 @@ def save_document_record(
             """
             INSERT INTO documents (
                 doc_id,
+                session_id,
                 title,
                 source_type,
                 source_path_or_url,
                 status,
                 page_count,
                 chunk_count
-            ) VALUES (?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 doc_id,
+                session_id,
                 title,
                 source_type,
                 source_path_or_url,
@@ -99,21 +102,23 @@ def fail_stale_processing_documents(error_message: str) -> int:
         return cursor.rowcount
 
 
-def list_documents() -> list[dict]:
-    """Tüm belgeleri (her durumdakileri) en yeni üstte olacak şekilde döndürür."""
+def list_documents(session_id: str) -> list[dict]:
+    """Oturumun tüm belgelerini (her durumdakileri) en yeni üstte olacak şekilde döndürür."""
     with get_db_connection() as conn:
         rows = conn.execute(
             """
-            SELECT doc_id, title, source_type, status, error_message, page_count, chunk_count
+            SELECT doc_id, title, source_type, status, error_message, qdrant_collection, page_count, chunk_count
             FROM documents
+            WHERE session_id = ?
             ORDER BY created_at DESC, rowid DESC
-            """
+            """,
+            (session_id,)
         ).fetchall()
         return [dict(row) for row in rows]
 
 
-def get_documents_by_ids(doc_ids: list[str]) -> list[dict]:
-    """Verilen kimliklerin belge kayıtlarını döndürür; olmayan kimlik listede yer almaz."""
+def get_documents_by_ids(doc_ids: list[str], session_id: str) -> list[dict]:
+    """Verilen kimliklerden oturuma ait olanların kayıtlarını döndürür; diğerleri listede yer almaz."""
     if not doc_ids:
         return []
 
@@ -136,8 +141,15 @@ def get_documents_by_ids(doc_ids: list[str]) -> list[dict]:
                 chunk_count,
                 created_at
             FROM documents
-            WHERE doc_id IN ({placeholders})
+            WHERE session_id = ? AND doc_id IN ({placeholders})
             """,
-            tuple(doc_ids)
+            (session_id, *doc_ids)
         ).fetchall()
         return [dict(row) for row in rows]
+
+
+def delete_document_record(doc_id: str) -> None:
+    """Belgenin kaydını siler."""
+    with get_db_connection() as conn:
+        conn.execute("DELETE FROM documents WHERE doc_id = ?", (doc_id,))
+        conn.commit()

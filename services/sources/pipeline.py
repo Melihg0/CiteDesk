@@ -51,7 +51,7 @@ processing_executor = ThreadPoolExecutor(
 )
 
 
-def upload_pdf(filename: str | None, uploaded_file: BinaryIO) -> dict:
+def upload_pdf(session_id: str, filename: str | None, uploaded_file: BinaryIO) -> dict:
     """
     Yüklenen PDF'i kaydeder ve ortak akışa verir. Uzantı ve sıra kontrolü dosya kaydedilmeden yapılır;
     kontrolü geçemeyen dosya silinir. Yükleme cevabını döndürür.
@@ -64,13 +64,13 @@ def upload_pdf(filename: str | None, uploaded_file: BinaryIO) -> dict:
     doc_id: str = str(uuid.uuid4())
     pdf_path: str = save_uploaded_pdf(doc_id, filename, uploaded_file)
     try:
-        return submit_source(doc_id, "pdf", filename, pdf_path)
+        return submit_source(doc_id, session_id, "pdf", filename, pdf_path)
     except InvalidInputError:
         os.remove(pdf_path)
         raise
 
 
-def submit_source(doc_id: str, source_type: str, title: str, location: str) -> dict:
+def submit_source(doc_id: str, session_id: str, source_type: str, title: str, location: str) -> dict:
     """
     İstek içindeki hızlı işleri yapar (türün kontrolü, chunk'lama, 'processing' kaydı), kalanını
     arka plana verir ve yükleme cevabını döndürür.
@@ -81,6 +81,7 @@ def submit_source(doc_id: str, source_type: str, title: str, location: str) -> d
 
     save_document_record(
         doc_id=doc_id,
+        session_id=session_id,
         title=title,
         source_type=source_type,
         source_path_or_url=location,

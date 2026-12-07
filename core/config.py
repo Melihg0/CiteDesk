@@ -4,6 +4,27 @@ load_dotenv()
 class Settings:
     PROJECT_NAME = "CiteDesk API"
     VERSION = "1.0.0"
+
+    # Ortam: yalnızca "development" yazılırsa geliştirme sayılır; boş ya da başka her değer canlıdır
+    IS_DEVELOPMENT: bool = os.getenv("APP_ENV", "").strip().lower() == "development"
+    API_DOCS_ENABLED: bool = IS_DEVELOPMENT          # /docs, /redoc, /openapi.json
+    SESSION_COOKIE_SECURE: bool = not IS_DEVELOPMENT  # canlıda cookie yalnızca HTTPS ile gider
+    CLEANUP_ENABLED: bool = not IS_DEVELOPMENT        # süresi dolan oturumların verisini silme
+
+    # Anonim oturum
+    SESSION_COOKIE_NAME: str = "session_id"
+    SESSION_TTL_SECONDS: int = 24 * 60 * 60        # son etkinlikten bu kadar sonra oturum ve verisi silinir
+    SESSION_TOUCH_INTERVAL_SECONDS: int = 5 * 60   # son etkinlik veritabanına en sık bu aralıkla yazılır
+    CLEANUP_INTERVAL_SECONDS: int = 30 * 60        # süresi dolan oturumların temizlenme aralığı
+    DEV_TEST_SESSION_ID: str = "citedesk-dev-test-session"  # yalnızca geliştirmede geçerli, süresi dolmaz
+
+    # Kullanım sınırları: oturum ve IP için ayrı ayrı aynı sayılar, kayan pencere, bellek içi
+    LIMITS_ENABLED: bool = True
+    LIMIT_WINDOW_SECONDS: int = 24 * 60 * 60
+    LIMIT_UPLOADS: int = 5
+    LIMIT_QUESTIONS: int = 30
+    LIMIT_IPV6_PREFIX: int = 64  # aynı ön ekteki IPv6 adresleri tek istemci sayılır
+
     GROQ_API_KEY = os.getenv("GROQ_API_KEY")
     GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
     QDRANT_URL = os.getenv("QDRANT_URL")
