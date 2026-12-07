@@ -1,0 +1,110 @@
+"""
+Kullanıcıya görünen sabit metinler, Türkçe ve İngilizce. Kod metni değil anahtarı taşır.
+Süslü parantezli yer tutucular get_message'a verilen parametrelerle doldurulur.
+"""
+
+DEFAULT_LANGUAGE: str = "tr"
+
+MESSAGES: dict[str, dict[str, str]] = {
+    # Genel
+    "unexpected": {
+        "tr": "Beklenmeyen bir hata oluştu, lütfen tekrar deneyin.",
+        "en": "An unexpected error occurred, please try again.",
+    },
+    "service_busy": {
+        "tr": "Servis şu an yoğun, lütfen sonra tekrar deneyin.",
+        "en": "The service is busy right now, please try again later.",
+    },
+    "upstream_failed": {
+        "tr": "Yapay zeka servisi geçerli bir cevap üretemedi, lütfen tekrar deneyin.",
+        "en": "The AI service could not produce a valid answer, please try again.",
+    },
+    "vector_store_failed": {
+        "tr": "Arama servisine şu an ulaşılamıyor, lütfen tekrar deneyin.",
+        "en": "The search service is unavailable right now, please try again.",
+    },
+    # Sohbet
+    "legal_mode_unavailable": {
+        "tr": "Hukuk modu henüz hazir değil.",
+        "en": "Legal mode is not available yet.",
+    },
+    "message_empty": {
+        "tr": "Mesaj boş olamaz.",
+        "en": "The message cannot be empty.",
+    },
+    "message_too_long": {
+        "tr": "Mesaj çok uzun, en fazla {limit} karakter yazabilirsiniz.",
+        "en": "The message is too long, you can write at most {limit} characters.",
+    },
+    "too_many_documents": {
+        "tr": "Bir sohbette en fazla {limit} belge seçebilirsiniz.",
+        "en": "You can select at most {limit} documents in one chat.",
+    },
+    "chat_not_found": {
+        "tr": "Sohbet bulunamadı.",
+        "en": "Chat not found.",
+    },
+    "sources_not_found": {
+        "tr": "Seçilen kaynaklardan bazilari bulunamadi.",
+        "en": "Some of the selected sources were not found.",
+    },
+    "documents_not_ready": {
+        "tr": "Seçilen belgelerden bazıları henüz hazır değil veya işlenemedi.",
+        "en": "Some of the selected documents are not ready yet or could not be processed.",
+    },
+    "answer_not_found": {
+        "tr": "Belgede bu soruyu doğrudan cevaplayan bir bölüm bulamadım.",
+        "en": "I could not find a passage in the document that answers this question directly.",
+    },
+    "unknown_source": {
+        "tr": "Bilinmeyen Kaynak",
+        "en": "Unknown Source",
+    },
+    # Belge
+    "document_not_found": {
+        "tr": "Belge bulunamadı.",
+        "en": "Document not found.",
+    },
+    "pdf_not_found": {
+        "tr": "PDF dosyası bulunamadı.",
+        "en": "PDF file not found.",
+    },
+    "pdf_only": {
+        "tr": "Sadece PDF (.pdf) formatinda dosya yükleyebilirsiniz.",
+        "en": "You can only upload PDF (.pdf) files.",
+    },
+    "pdf_too_many_pages": {
+        "tr": "PDF en fazla {limit} sayfa olabilir (yüklenen: {count}).",
+        "en": "A PDF can have at most {limit} pages (uploaded: {count}).",
+    },
+    "pdf_no_text": {
+        "tr": "PDF dosyasindan okunabilir metin çikarilamadi.",
+        "en": "No readable text could be extracted from the PDF.",
+    },
+    "upload_queue_full": {
+        "tr": "Şu an çok fazla belge işleniyor, lütfen birkaç dakika sonra tekrar deneyin.",
+        "en": "Too many documents are being processed, please try again in a few minutes.",
+    },
+    # Arka plan yüklemesi (belgenin hata mesajı)
+    "embedding_quota_daily": {
+        "tr": "Günlük belge işleme hakkı doldu, lütfen yarın tekrar deneyin.",
+        "en": "The daily document processing quota is used up, please try again tomorrow.",
+    },
+    "processing_upstream_failed": {
+        "tr": "Belge işleme servisi yanıt vermedi, lütfen tekrar deneyin.",
+        "en": "The document processing service did not respond, please try again.",
+    },
+    "processing_unexpected": {
+        "tr": "Belge işlenirken beklenmeyen bir hata oluştu, lütfen tekrar deneyin.",
+        "en": "An unexpected error occurred while processing the document, please try again.",
+    },
+    "processing_interrupted": {
+        "tr": "Sunucu yeniden başladığı için belge işlenemedi, lütfen tekrar yükleyin.",
+        "en": "The document could not be processed because the server restarted, please upload it again.",
+    },
+}
+
+
+def get_message(key: str, language: str = DEFAULT_LANGUAGE, **params: object) -> str:
+    """Anahtarın verilen dildeki metnini, yer tutucuları params ile doldurulmuş olarak döndürür."""
+    return MESSAGES[key][language].format(**params)

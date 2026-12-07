@@ -1,14 +1,11 @@
 import logging
 
-import groq
-import httpx
-from pydantic import ValidationError
-
 from agents.prompts import get_document_summary_prompt, get_summary_translation_prompt
 from core.config import settings
-from db.sqlite_db import update_initial_summary
+from core.errors import ExternalServiceError
+from db.documents import update_initial_summary
 from models.schemas import ChatResponse, DocumentSummary, SummaryTranslation
-from services.llm_service import LLMOutputTruncatedError, call_groq
+from services.llm_service import call_groq
 
 logger = logging.getLogger(__name__)
 
@@ -55,7 +52,7 @@ def generate_initial_summary(doc_id: str, title: str, chunks: list[dict]) -> Non
             temperature=settings.SUMMARY_TEMPERATURE,
         )
         update_initial_summary(doc_id, summary.summary, summary.language)
-    except (groq.APIError, ValidationError, LLMOutputTruncatedError, httpx.HTTPError) as error:
+    except ExternalServiceError as error:
         logger.warning(f"Belge özeti üretilemedi (doc_id={doc_id}): {error!r}")
 
 
@@ -77,7 +74,7 @@ def translate_summaries(summaries: list[str], language: str) -> list[str]:
             max_completion_tokens=settings.TRANSLATE_MAX_COMPLETION_TOKENS,
             temperature=settings.TRANSLATE_TEMPERATURE,
         )
-    except (groq.APIError, ValidationError, LLMOutputTruncatedError, httpx.HTTPError) as error:
+    except ExternalServiceError as error:
         logger.warning(f"Özet çevrilemedi ({language}): {error!r}")
         return summaries
 
@@ -92,7 +89,7 @@ def build_overview_response(documents: list[dict], language: str) -> ChatRespons
     Seçili belgelerin hazır ön özetlerinden "summary" durumlu bir ChatResponse kurar. Dili sorunun
     dilinden (language) farklı olan özetler çevrilir; language boşsa çeviri yapılmaz. Birden fazla
     belgede her özet başlığıyla alt alta gelir. Belgelerden biri bile özetsizse None döner
-    (router normal aramaya devam eder).
+    (sohbet akışı normal aramaya devam eder).
     """
     if any(not document["initial_summary"] for document in documents):
         return None

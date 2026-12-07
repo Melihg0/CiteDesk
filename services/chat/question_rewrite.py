@@ -1,13 +1,10 @@
 import logging
 
-import groq
-import httpx
-from pydantic import ValidationError
-
 from agents.prompts import format_message_lines, get_question_route_prompt
 from core.config import settings
+from core.errors import ExternalServiceError
 from models.schemas import QuestionRoute
-from services.llm_service import LLMOutputTruncatedError, call_groq
+from services.llm_service import call_groq
 
 logger = logging.getLogger(__name__)
 
@@ -36,7 +33,7 @@ def route_question(message: str, recent_messages: list[dict]) -> QuestionRoute:
             f"Soru çözümleme: intent={route.intent}, language={route.language}, search_query={route.search_query!r}"
         )
         return route
-    except (groq.APIError, ValidationError, LLMOutputTruncatedError, httpx.HTTPError) as error:
+    except ExternalServiceError as error:
         logger.warning(f"Soru çözümleme başarısız, normal aramaya geçiliyor: {error!r}")
         return QuestionRoute(intent="new_question", search_query=message, language="")
 

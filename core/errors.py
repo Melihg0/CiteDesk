@@ -1,0 +1,86 @@
+"""
+Uygulamanın hata sınıfları. Servisler ve sağlayıcı adaptörleri yalnızca bunları fırlatır;
+HTTP durum koduna çevirme main.py'dedir. Her hata, kullanıcıya gösterilecek metnin
+anahtarını (core/messages.py) taşır.
+"""
+
+
+class AppError(Exception):
+    """
+    Bütün uygulama hatalarının tabanı. message_key kullanıcıya gidecek metni seçer,
+    params metindeki yer tutucuları doldurur.
+    """
+
+    message_key: str = "unexpected"
+
+    def __init__(self, message_key: str | None = None, **params: object) -> None:
+        self.message_key = message_key or type(self).message_key
+        self.params = params
+        super().__init__(self.message_key)
+
+
+# ---------- İsteğin kendisinden kaynaklanan hatalar ----------
+class InvalidInputError(AppError):
+    """İstek geçersiz."""
+
+
+class NotFoundError(AppError):
+    """İstenen kayıt veya dosya yok."""
+
+
+class ConflictError(AppError):
+    """Kayıt var ama bu işlem için uygun durumda değil."""
+
+
+class TooManyRequestsError(AppError):
+    """Uygulamanın kendi sınırı doldu."""
+
+
+# ---------- Dış servis hataları ----------
+class ExternalServiceError(AppError):
+    """
+    Dış servis hatalarının tabanı. İsteğe bağlı adımlar bunu yakalayıp devam eder.
+    Kullanıcı mesajı sınıftan gelir; verilen log_detail yalnızca log'da görünür.
+    """
+
+    def __init__(self, log_detail: str = "") -> None:
+        super().__init__()
+        self.args = (log_detail or self.message_key,)
+
+
+class ServiceBusyError(ExternalServiceError):
+    """Sağlayıcının kotası veya kapasitesi dolu."""
+
+    message_key = "service_busy"
+
+
+class DailyQuotaExceededError(ServiceBusyError):
+    """Sağlayıcı bu modelin günlük hakkının bittiğini bildirdi."""
+
+
+class EmbeddingRateLimitError(ServiceBusyError):
+    """Sorgu, bekleme süresi içinde dakikalık embedding bütçesi bulamadı."""
+
+
+class EmbeddingQuotaExhaustedError(ServiceBusyError):
+    """Hiçbir embedding modelinin günlük hakkı istenen işi karşılamıyor."""
+
+
+class UpstreamError(ExternalServiceError):
+    """Dış servis hata döndürdü ya da kullanılabilir cevap vermedi."""
+
+    message_key = "upstream_failed"
+
+
+class LLMInvalidOutputError(UpstreamError):
+    """Model cevabı beklenen JSON şemasına uymuyor."""
+
+
+class LLMOutputTruncatedError(UpstreamError):
+    """Model cevabı token sınırına takılıp yarıda kesildi."""
+
+
+class VectorStoreError(UpstreamError):
+    """Qdrant hata verdi ya da ona ulaşılamadı."""
+
+    message_key = "vector_store_failed"

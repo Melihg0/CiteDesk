@@ -1,11 +1,7 @@
 from datetime import datetime
 from zoneinfo import ZoneInfo
 from core.config import settings
-from db.sqlite_db import get_embedding_usage
-
-
-class EmbeddingQuotaExhaustedError(Exception):
-    """Hiçbir embedding modelinin günlük hakki istenen isi karşilamiyor."""
+from db.embedding_usage import get_embedding_usage
 
 
 def get_quota_date() -> str:
@@ -41,11 +37,3 @@ def select_embedding_model(chunk_count: int, excluded: set[str] = frozenset()) -
         if remaining is None or remaining - settings.EMBED_QUERY_DAILY_RESERVE >= chunk_count:
             return model_name
     return None
-
-
-def is_daily_quota_error(error: Exception) -> bool:
-    """
-    Gemini'den gelen hatanin günlük kota (RPD) hatasi olup olmadigini söyler:
-    HTTP 429 ve hata govdesindeki quotaId içinde "PerDay" geçiyorsa True.
-    """
-    return getattr(error, "code", None) == 429 and "PerDay" in str(error)

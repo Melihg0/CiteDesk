@@ -2,6 +2,7 @@ import logging
 import threading
 import time
 from core.config import settings
+from core.errors import EmbeddingRateLimitError
 
 logger = logging.getLogger(__name__)
 WINDOW_SECONDS: float = 60.0
@@ -9,10 +10,6 @@ WINDOW_SECONDS: float = 60.0
 # model adı -> son 60 saniyedeki gönderimler: (zaman, token, metin sayısı)
 _usage_log: dict[str, list[tuple[float, int, int]]] = {}
 _lock = threading.Lock()
-
-
-class EmbeddingRateLimitError(Exception):
-    """Sorgu, bekleme süresi içinde embedding bütçesi bulamadı."""
 
 
 def take_embedding_budget(model_name: str, token_costs: list[int], is_query: bool) -> int:

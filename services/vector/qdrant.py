@@ -1,7 +1,27 @@
 import uuid
+from collections.abc import Iterator
+from contextlib import contextmanager
+
+import httpx
+from qdrant_client.common.client_exceptions import ResourceExhaustedResponse
+from qdrant_client.http.exceptions import ApiException
 from qdrant_client.http.models import MatchAny, PointStruct, Filter, FieldCondition
+
 from core.config import settings
+from core.errors import ServiceBusyError, VectorStoreError
 from db.qdrant_db import qdrant_client
+
+
+@contextmanager
+def _translate_qdrant_errors() -> Iterator[None]:
+    """Blok içindeki Qdrant hatalarini uygulama hatasina çevirir."""
+    try:
+        yield
+    except ResourceExhaustedResponse as error:
+        raise ServiceBusyError(f"Qdrant: {error!r}") from error
+    except (ApiException, httpx.HTTPError) as error:
+        raise VectorStoreError(f"Qdrant: {error!r}") from error
+
 
 # =====================================================================
 # 1. ADIM: METİN PARÇALARINI VE VEKTÖRLERİ QDRANT FORMATINA PAKETLEME
@@ -57,10 +77,11 @@ def save_document_to_qdrant(
         vectors=vectors
     )
 
-    qdrant_client.upsert(
-        collection_name=target_collection,
-        points=points
-    )
+    with _translate_qdrant_errors():
+        qdrant_client.upsert(
+            collection_name=target_collection,
+            points=points
+        )
 
     return target_collection
 
@@ -76,14 +97,15 @@ def search_similar_chunks_in_qdrant(
     Qdrant koleksiyonunda verilen doc_ids'ye ait en benzer chunkslari
     cosine distance kullanarak arar ve döndürür.
     """
-    response = qdrant_client.query_points(
-        collection_name=collection_name,
-        query=query_vector,
-        query_filter=Filter(
-            must=[ FieldCondition( key="doc_id", match=MatchAny(any=doc_ids) )]
-        ),
-        limit =settings.TOP_K_CHUNKS
-    )
+    with _translate_qdrant_errors():
+        response = qdrant_client.query_points(
+            collection_name=collection_name,
+            query=query_vector,
+            query_filter=Filter(
+                must=[ FieldCondition( key="doc_id", match=MatchAny(any=doc_ids) )]
+            ),
+            limit =settings.TOP_K_CHUNKS
+        )
     results: list[dict] = []
     for point in response.points:
         results.append({

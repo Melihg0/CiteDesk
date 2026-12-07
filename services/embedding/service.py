@@ -6,16 +6,17 @@ from google.genai import errors as genai_errors
 from google.genai import types
 from agents.prompts import get_qwen_query_instruction
 from core.config import settings
-from db.sqlite_db import add_embedding_usage
-from services.embedding.limiter import take_embedding_budget
-from services.embedding.quota import (
+from core.errors import (
+    DailyQuotaExceededError,
     EmbeddingQuotaExhaustedError,
-    get_quota_date,
-    get_remaining_texts,
-    is_daily_quota_error,
-    select_embedding_model,
+    ExternalServiceError,
+    ServiceBusyError,
+    UpstreamError,
 )
-from services.ingest.chunking import count_tokens
+from db.embedding_usage import add_embedding_usage
+from services.embedding.limiter import take_embedding_budget
+from services.embedding.quota import get_quota_date, get_remaining_texts, select_embedding_model
+from services.sources.chunking import count_tokens
 
 logger = logging.getLogger(__name__)
 gemini_client = genai.Client(api_key=settings.GEMINI_API_KEY)
@@ -43,6 +44,19 @@ def _format_texts_for_task(
     if task == "document":
         return [f"title: {title or 'none'} | text: {text}" for text in texts]
     return [f"task: search result | query: {text}" for text in texts]
+
+
+def _translate_gemini_error(error: genai_errors.APIError) -> ExternalServiceError:
+    """
+    Gemini hatasini uygulama hatasina çevirir. HTTP 429 ve quotaId içinde "PerDay" günlük kota,
+    diger 429 yoğunluk, kalanlar dis servis hatasidir.
+    """
+    detail: str = f"Gemini: {error!r}"
+    if error.code != 429:
+        return UpstreamError(detail)
+    if "PerDay" in str(error):
+        return DailyQuotaExceededError(detail)
+    return ServiceBusyError(detail)
 
 
 # =====================================================================
@@ -76,14 +90,19 @@ def get_embeddings_batch(
         if task == "document" and title:
             config_args["title"] = title
 
-    response = gemini_client.models.embed_content(
-        model=model_name,
-        contents=[
-            types.Content(parts=[types.Part(text=text)])
-            for text in _format_texts_for_task(texts, model_name, task, title)
-        ],
-        config=types.EmbedContentConfig(**config_args)
-    )
+    try:
+        response = gemini_client.models.embed_content(
+            model=model_name,
+            contents=[
+                types.Content(parts=[types.Part(text=text)])
+                for text in _format_texts_for_task(texts, model_name, task, title)
+            ],
+            config=types.EmbedContentConfig(**config_args)
+        )
+    except genai_errors.APIError as error:
+        raise _translate_gemini_error(error) from error
+    except httpx.HTTPError as error:
+        raise UpstreamError(f"Gemini: {error!r}") from error
 
     vectors: list[list[float]] = []
 
@@ -101,20 +120,21 @@ def get_embeddings_batch(
 # =====================================================================
 # 1B. ADIM: CLOUDFLARE'DE TEK BİR METİN PAKETİNİ VEKTÖRE ÇEVİRME
 # =====================================================================
-class CloudflareAPIError(Exception):
-    """Cloudflare Workers AI hata döndürdü; HTTP durumunu ve Cloudflare hata kodunu tasir."""
-
-    def __init__(self, status_code: int, cf_code: int | None, message: str):
-        super().__init__(f"Cloudflare hatasi (HTTP {status_code}, kod {cf_code}): {message}")
-        self.status_code = status_code
-        self.cf_code = cf_code
+def _translate_cloudflare_error(status_code: int, cf_code: int | None, message: str) -> ExternalServiceError:
+    """Cloudflare hata kodunu uygulama hatasina çevirir: günlük hak, kapasite ya da dis servis hatasi."""
+    detail: str = f"Cloudflare (HTTP {status_code}, kod {cf_code}): {message}"
+    if cf_code == settings.CLOUDFLARE_DAILY_LIMIT_CODE:
+        return DailyQuotaExceededError(detail)
+    if cf_code == settings.CLOUDFLARE_CAPACITY_CODE:
+        return ServiceBusyError(detail)
+    return UpstreamError(detail)
 
 
 def request_cloudflare_embeddings(texts: list[str], model_name: str) -> list[list[float]]:
     """
     Verilen metinleri Cloudflare Workers AI'a gönderir ve vektör listesini döndürür.
-    Kapasite dolu hatasinda (3040) ayarli sayida yeniden dener; diger hatalarda
-    CloudflareAPIError firlatir. Dönen vektör sayisi metin sayisindan farkliysa ValueError.
+    Kapasite dolu hatasinda (3040) ayarli sayida yeniden dener; hatalar uygulama hatasi olarak
+    firlatilir. Dönen vektör sayisi metin sayisindan farkliysa ValueError.
     """
     if not settings.CF_ACCOUNT_ID or not settings.CF_API_TOKEN:
         raise ValueError("CF_ACCOUNT_ID ve CF_API_TOKEN .env dosyasinda tanimli olmali.")
@@ -122,20 +142,23 @@ def request_cloudflare_embeddings(texts: list[str], model_name: str) -> list[lis
     headers: dict = {"Authorization": f"Bearer {settings.CF_API_TOKEN}"}
 
     for attempt in range(settings.CLOUDFLARE_RETRY_ATTEMPTS + 1):
-        response = httpx.post(
-            url, headers=headers, json={"text": texts}, timeout=settings.CLOUDFLARE_TIMEOUT_SECONDS
-        )
+        try:
+            response = httpx.post(
+                url, headers=headers, json={"text": texts}, timeout=settings.CLOUDFLARE_TIMEOUT_SECONDS
+            )
+        except httpx.HTTPError as error:
+            raise UpstreamError(f"Cloudflare: {error!r}") from error
         if response.status_code == 200:
             break
         try:
             first_error: dict = response.json()["errors"][0]
         except (ValueError, KeyError, IndexError, TypeError):
             first_error = {}
-        error = CloudflareAPIError(
-            response.status_code, first_error.get("code"), first_error.get("message", response.text[:200])
-        )
-        if error.cf_code != settings.CLOUDFLARE_CAPACITY_CODE or attempt == settings.CLOUDFLARE_RETRY_ATTEMPTS:
-            raise error
+        cf_code: int | None = first_error.get("code")
+        if cf_code != settings.CLOUDFLARE_CAPACITY_CODE or attempt == settings.CLOUDFLARE_RETRY_ATTEMPTS:
+            raise _translate_cloudflare_error(
+                response.status_code, cf_code, first_error.get("message", response.text[:200])
+            )
         logger.warning(f"Cloudflare kapasitesi dolu, {settings.CLOUDFLARE_RETRY_WAIT_SECONDS} sn sonra tekrar denenecek.")
         time.sleep(settings.CLOUDFLARE_RETRY_WAIT_SECONDS)
 
@@ -255,16 +278,13 @@ def generate_document_embeddings(chunks: list[dict], title: str) -> tuple[list[l
                 title=title
             )
             return vectors, used_model
-        except genai_errors.APIError as error:
-            if not is_daily_quota_error(error):
-                raise
-            logger.warning(f"{used_model} günlük kotasi doldu, sayaç limite esitlenip siradaki modele geçiliyor.")
-            add_embedding_usage(used_model, get_quota_date(), get_remaining_texts(used_model))
-        except CloudflareAPIError as error:
-            if error.cf_code != settings.CLOUDFLARE_DAILY_LIMIT_CODE:
-                raise
-            logger.warning(f"{used_model} günlük hakki doldu (kod {error.cf_code}), bu istekte dislaniyor.")
-            excluded.add(used_model)
+        except DailyQuotaExceededError:
+            if settings.EMBEDDING_MODELS[used_model]["provider"] == "gemini":
+                logger.warning(f"{used_model} günlük kotasi doldu, sayaç limite esitlenip siradaki modele geçiliyor.")
+                add_embedding_usage(used_model, get_quota_date(), get_remaining_texts(used_model))
+            else:
+                logger.warning(f"{used_model} günlük hakki doldu, bu istekte dislaniyor.")
+                excluded.add(used_model)
 
 
 # =====================================================================

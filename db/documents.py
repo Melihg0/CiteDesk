@@ -1,0 +1,143 @@
+"""documents tablosunun sorguları."""
+from core.config import settings
+from db.connection import get_db_connection
+
+
+def save_document_record(
+        doc_id: str,
+        title: str,
+        source_type: str,
+        source_path_or_url: str,
+        page_count: int | None,
+        chunk_count: int | None,
+) -> None:
+    """
+    Yüklenen belgenin kaydını 'processing' durumunda açar. Embedding modeli ve
+    koleksiyon henüz belli olmadığı için boş bırakılır; mark_document_ready doldurur.
+    """
+    with get_db_connection() as conn:
+        conn.execute(
+            """
+            INSERT INTO documents (
+                doc_id,
+                title,
+                source_type,
+                source_path_or_url,
+                status,
+                page_count,
+                chunk_count
+            ) VALUES (?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                doc_id,
+                title,
+                source_type,
+                source_path_or_url,
+                settings.DOC_STATUS_PROCESSING,
+                page_count,
+                chunk_count
+            )
+        )
+        conn.commit()
+
+
+def mark_document_ready(doc_id: str, embedding_model: str, qdrant_collection: str, chunk_count: int) -> None:
+    """
+    Belgenin embedding'i ve Qdrant kaydı bitince durumunu 'ready' yapar; kullanılan
+    modeli, koleksiyonu ve chunk sayısını yazar.
+    """
+    with get_db_connection() as conn:
+        conn.execute(
+            """
+            UPDATE documents
+            SET status = ?, embedding_model = ?, qdrant_collection = ?, chunk_count = ?, error_message = NULL
+            WHERE doc_id = ?
+            """,
+            (settings.DOC_STATUS_READY, embedding_model, qdrant_collection, chunk_count, doc_id)
+        )
+        conn.commit()
+
+
+def update_initial_summary(doc_id: str, summary: str, language: str) -> None:
+    """Belgenin ön özetini ve özetin dilini (initial_summary, summary_language) yazar."""
+    with get_db_connection() as conn:
+        conn.execute(
+            "UPDATE documents SET initial_summary = ?, summary_language = ? WHERE doc_id = ?",
+            (summary, language, doc_id)
+        )
+        conn.commit()
+
+
+def mark_document_failed(doc_id: str, error_message: str) -> None:
+    """Belgenin durumunu 'failed' yapar ve kullanıcıya gösterilecek hata mesajını yazar."""
+    with get_db_connection() as conn:
+        conn.execute(
+            "UPDATE documents SET status = ?, error_message = ? WHERE doc_id = ?",
+            (settings.DOC_STATUS_FAILED, error_message, doc_id)
+        )
+        conn.commit()
+
+
+def count_documents_by_status(status: str) -> int:
+    """Verilen durumdaki (ör. 'processing') belge sayısını döndürür."""
+    with get_db_connection() as conn:
+        row = conn.execute(
+            "SELECT COUNT(*) AS total FROM documents WHERE status = ?",
+            (status,)
+        ).fetchone()
+        return row["total"]
+
+
+def fail_stale_processing_documents(error_message: str) -> int:
+    """'processing' durumunda kalmış tüm belgeleri 'failed' yapar; güncellenen belge sayısını döndürür."""
+    with get_db_connection() as conn:
+        cursor = conn.execute(
+            "UPDATE documents SET status = ?, error_message = ? WHERE status = ?",
+            (settings.DOC_STATUS_FAILED, error_message, settings.DOC_STATUS_PROCESSING)
+        )
+        conn.commit()
+        return cursor.rowcount
+
+
+def list_documents() -> list[dict]:
+    """Tüm belgeleri (her durumdakileri) en yeni üstte olacak şekilde döndürür."""
+    with get_db_connection() as conn:
+        rows = conn.execute(
+            """
+            SELECT doc_id, title, source_type, status, error_message, page_count, chunk_count
+            FROM documents
+            ORDER BY created_at DESC, rowid DESC
+            """
+        ).fetchall()
+        return [dict(row) for row in rows]
+
+
+def get_documents_by_ids(doc_ids: list[str]) -> list[dict]:
+    """Verilen kimliklerin belge kayıtlarını döndürür; olmayan kimlik listede yer almaz."""
+    if not doc_ids:
+        return []
+
+    placeholders: str = ", ".join(["?"] * len(doc_ids))
+    with get_db_connection() as conn:
+        rows = conn.execute(
+            f"""
+            SELECT
+                doc_id,
+                title,
+                source_type,
+                source_path_or_url,
+                embedding_model,
+                qdrant_collection,
+                initial_summary,
+                summary_language,
+                status,
+                error_message,
+                page_count,
+                chunk_count,
+                created_at
+            FROM documents
+            WHERE doc_id IN ({placeholders})
+            """,
+            tuple(doc_ids)
+        ).fetchall()
+        return [dict(row) for row in rows]

@@ -3,6 +3,7 @@ import unicodedata
 from difflib import SequenceMatcher
 
 from core.config import settings
+from core.messages import get_message
 from models.schemas import ChatResponse, ModelAnswer, SourceQuote
 
 logger = logging.getLogger(__name__)
@@ -53,7 +54,7 @@ def check_quotes(quotes: list[str], chunks: list[dict], documents: list[dict]) -
                 doc_info: dict = documents_by_id.get(chunk["doc_id"], {})
                 verified.append({
                     "doc_id": chunk["doc_id"],
-                    "source_title": doc_info.get("title", "Bilinmeyen Kaynak"),
+                    "source_title": doc_info.get("title", get_message("unknown_source")),
                     "source_type": doc_info.get("source_type", "pdf"),
                     "location": chunk["page_number"],
                     "quote": quote,

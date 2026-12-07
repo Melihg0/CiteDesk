@@ -1,0 +1,158 @@
+"""
+Sohbet isteğinin akışı: kontroller, soru çözümleme, chunk'ları bulma, cevap üretme,
+alıntı doğrulama ve kayıt.
+"""
+import logging
+import uuid
+
+from agents.prompts import format_chat_memory, format_contextual_question, format_retrieved_chunks, get_chat_system_prompt
+from core.config import settings
+from core.errors import ConflictError, ExternalServiceError, InvalidInputError, NotFoundError
+from core.messages import get_message
+from db.chats import get_chat, get_recent_messages, save_chat_exchange
+from db.documents import get_documents_by_ids
+from models.schemas import ChatRequest, ChatResponse, ModelAnswer, QuestionRoute
+from services.chat.document_summary import build_overview_response
+from services.chat.question_rewrite import build_search_text, get_previous_chunks, route_question
+from services.chat.quote_check import build_chat_response, check_quotes
+from services.llm_service import build_chat_messages, call_groq
+from services.vector.retrieval import retrieve_relevant_chunks
+
+logger = logging.getLogger(__name__)
+
+
+def validate_chat_request(request: ChatRequest) -> list[dict]:
+    """
+    Modellere gitmeden önceki kontroller: mod, mesaj, belge sayısı, sohbetin ve belgelerin varlığı
+    ve hazır olması. Seçili belgelerin kayıtlarını döndürür.
+    """
+    if request.mode == "legal":
+        raise InvalidInputError("legal_mode_unavailable")
+    if not request.message.strip():
+        raise InvalidInputError("message_empty")
+    if len(request.message) > settings.CHAT_MESSAGE_MAX_CHARS:
+        raise InvalidInputError("message_too_long", limit=settings.CHAT_MESSAGE_MAX_CHARS)
+    if len(set(request.doc_ids)) > settings.CHAT_MAX_DOCUMENTS:
+        raise InvalidInputError("too_many_documents", limit=settings.CHAT_MAX_DOCUMENTS)
+    if request.chat_id and get_chat(request.chat_id) is None:
+        raise NotFoundError("chat_not_found")
+
+    documents: list[dict] = get_documents_by_ids(request.doc_ids)
+    if len(documents) != len(set(request.doc_ids)):
+        raise NotFoundError("sources_not_found")
+    if any(doc["status"] != settings.DOC_STATUS_READY for doc in documents):
+        raise ConflictError("documents_not_ready")
+    return documents
+
+
+def answer_chat(request: ChatRequest, documents: list[dict]) -> ChatResponse:
+    """
+    Kontrolleri geçmiş isteği cevaplar. Önce küçük model mesajın türünü belirler; "document_overview"
+    ise belgelerin hazır ön özeti gösterilir, değilse chunk'lardan cevap üretilir. Sohbetin son mesajları
+    hafıza olarak eklenir, cevap hazır olunca soru-cevap kaydedilir; hata olursa hiçbir şey kaydedilmez.
+    """
+    chat_id: str = request.chat_id or str(uuid.uuid4())
+    recent_messages: list[dict] = get_recent_messages(chat_id, settings.CHAT_MEMORY_KEEP_MESSAGES)
+
+    route: QuestionRoute = route_question(request.message, recent_messages)
+    response: ChatResponse | None = (
+        build_overview_response(documents, route.language) if route.intent == "document_overview" else None
+    )
+    verified: list[dict] = []
+    if response is None:
+        response, verified = _answer_from_chunks(request, documents, route, recent_messages)
+
+    response.chat_id = chat_id
+    save_chat_exchange(
+        chat_id=chat_id,
+        doc_ids=request.doc_ids,
+        mode=request.mode,
+        user_message=request.message,
+        assistant_content=response.document_answer,
+        references={
+            "status": response.status,
+            "explanation": response.explanation,
+            "evidence": [
+                {**quote.model_dump(), "chunk_text": item["chunk_text"]}
+                for quote, item in zip(response.evidence, verified)
+            ],
+        },
+    )
+    return response
+
+
+def _answer_from_chunks(
+    request: ChatRequest, documents: list[dict], route: QuestionRoute, recent_messages: list[dict]
+) -> tuple[ChatResponse, list[dict]]:
+    """
+    "follow_up" ise önceki cevabın chunk'larını kullanır, değilse (ya da yoksa) belgelerde arar.
+    Devam sorusu önceki chunk'larla cevapsız kalırsa belgede bir kez aranır. Cevabı ve doğrulanan
+    alıntıları döndürür.
+    """
+    memory: str = format_chat_memory(recent_messages)
+    is_follow_up: bool = route.intent == "follow_up"
+    previous_question: str | None = (
+        next((m["content"] for m in reversed(recent_messages) if m["role"] == "user"), None)
+        if is_follow_up else None
+    )
+    question: str = (
+        format_contextual_question(request.message, route.search_query) if is_follow_up else request.message
+    )
+    search_text: str = build_search_text(request.message, route.search_query, previous_question)
+
+    # Belge seçimi sohbet sırasında değişebilir: yalnızca şu an seçili belgelerin önceki chunk'ları kullanılır
+    chunks: list[dict] = [
+        chunk for chunk in (get_previous_chunks(recent_messages) if is_follow_up else [])
+        if chunk["doc_id"] in request.doc_ids
+    ]
+    used_previous_chunks: bool = bool(chunks)
+    if not chunks:
+        chunks = retrieve_relevant_chunks(search_text, documents)
+
+    if chunks:
+        response, verified = generate_answer(chunks, documents, question, memory, route.language)
+    else:
+        response = ChatResponse(
+            status="not_found", document_answer=get_message("answer_not_found"), explanation="", evidence=[]
+        )
+        verified = []
+
+    # Devam sorusu önceki chunk'larla cevapsız kaldıysa belgede bir kez aranır; olmazsa ilk cevap korunur
+    if used_previous_chunks and response.status == "not_found":
+        logger.info("Devam sorusu cevapsız kaldı, belgede aranıyor")
+        try:
+            new_chunks: list[dict] = retrieve_relevant_chunks(search_text, documents)
+            if new_chunks:
+                retry_response, retry_verified = generate_answer(
+                    new_chunks, documents, question, memory, route.language
+                )
+                if retry_response.status == "found":
+                    response, verified = retry_response, retry_verified
+        except ExternalServiceError as error:
+            logger.warning(f"Yedek arama başarısız, ilk cevap dönülüyor: {error!r}")
+
+    return response, verified
+
+
+def generate_answer(
+    chunks: list[dict], documents: list[dict], question: str, memory: str, language: str
+) -> tuple[ChatResponse, list[dict]]:
+    """
+    Chunk'ları, soruyu ve hafızayı büyük modele gönderir (cevap language dilinde), alıntıları doğrular.
+    Kullanıcıya dönecek cevabı ve doğrulanan alıntıları döndürür.
+    """
+    messages: list[dict] = build_chat_messages(
+        system_prompt=get_chat_system_prompt(language),
+        context=format_retrieved_chunks(chunks, documents),
+        user_message=question,
+        memory=memory,
+    )
+    model_answer: ModelAnswer = call_groq(
+        messages=messages,
+        model=settings.MODEL_RAG_CHAT,
+        response_model=ModelAnswer,
+        max_completion_tokens=settings.RAG_CHAT_MAX_COMPLETION_TOKENS,
+        temperature=settings.RAG_CHAT_TEMPERATURE,
+    )
+    verified: list[dict] = check_quotes(model_answer.evidence, chunks, documents)
+    return build_chat_response(model_answer, verified, get_message("answer_not_found")), verified
