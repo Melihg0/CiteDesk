@@ -49,6 +49,9 @@ def purge_expired_sessions() -> int:
     """
     deleted: int = 0
     for session_id in get_expired_session_ids(settings.SESSION_TTL_SECONDS):
+        # Yerelde ortam ayarı unutulsa bile test belgeleri (ve ortak Qdrant'taki noktaları) silinmesin
+        if session_id == settings.DEV_TEST_SESSION_ID:
+            continue
         try:
             documents: list[dict] = list_documents(session_id)
             if any(doc["status"] == settings.DOC_STATUS_PROCESSING for doc in documents):
