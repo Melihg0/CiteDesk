@@ -1,10 +1,11 @@
 """
 Anonim oturumun yaşam döngüsü: cookie'deki kimliği oturuma çevirme ve süresi dolan oturumların
-verisini silen arka plan iş parçacığı.
+verisini silen arka plan iş parçacığı. Aynı iş parçacığı belli aralıkla Qdrant'tan okuma yapar.
 """
 import logging
 import secrets
 import threading
+import time
 
 from core.config import settings
 from db.documents import list_documents
@@ -16,6 +17,7 @@ from db.sessions import (
     touch_session,
 )
 from services.sources.library import remove_document
+from services.vector.qdrant import read_one_point_per_collection
 
 logger = logging.getLogger(__name__)
 
@@ -83,8 +85,25 @@ def stop_cleanup() -> None:
         _cleanup_thread = None
 
 
+def keep_vector_store_active(last_read: float | None) -> float | None:
+    """
+    Son başarılı okumadan QDRANT_KEEPALIVE_INTERVAL_SECONDS geçtiyse (ya da hiç okunmadıysa) Qdrant'tan
+    okur. Son başarılı okumanın zamanını döndürür; hata log'a yazılır ve sonraki turda yeniden denenir.
+    """
+    if last_read is not None and time.monotonic() - last_read < settings.QDRANT_KEEPALIVE_INTERVAL_SECONDS:
+        return last_read
+    try:
+        read_one_point_per_collection()
+    except Exception as error:
+        logger.warning(f"Qdrant okuması başarısız, sonraki turda denenecek: {error!r}")
+        return last_read
+    logger.info("Qdrant koleksiyonlarından okuma yapıldı.")
+    return time.monotonic()
+
+
 def _run_cleanup() -> None:
     """İş parçacığının döngüsü; bir turun hatası sonraki turları engellemez."""
+    last_read: float | None = None
     while True:
         try:
             deleted: int = purge_expired_sessions()
@@ -92,5 +111,6 @@ def _run_cleanup() -> None:
                 logger.info(f"Süresi dolan {deleted} oturum silindi.")
         except Exception:
             logger.exception("Oturum temizliği başarısız.")
+        last_read = keep_vector_store_active(last_read)
         if _stop_event.wait(settings.CLEANUP_INTERVAL_SECONDS):
             return

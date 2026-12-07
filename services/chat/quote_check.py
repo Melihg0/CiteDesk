@@ -63,7 +63,7 @@ def check_quotes(quotes: list[str], chunks: list[dict], documents: list[dict]) -
                 seen.add(quote_normalized)
                 break
         else:
-            logger.info(f"Alıntı doğrulanamadı: {quote[:80]!r}")
+            logger.info(f"Alıntı doğrulanamadı: {quote[:settings.LOG_QUOTE_MAX_CHARS]!r}")
 
         if len(verified) == settings.QUOTE_MAX_COUNT:
             break

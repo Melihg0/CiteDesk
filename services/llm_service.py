@@ -1,4 +1,5 @@
 import logging
+import time
 
 import groq
 import httpx
@@ -6,6 +7,7 @@ from pydantic import BaseModel, ValidationError
 from tenacity import retry, retry_if_exception_type, stop_after_attempt
 
 from core.config import settings
+from core.deadline import remaining_seconds, require_time
 from core.errors import LLMInvalidOutputError, LLMOutputTruncatedError, ServiceBusyError, UpstreamError
 
 logger = logging.getLogger(__name__)
@@ -25,6 +27,46 @@ def build_chat_messages(system_prompt: str, context: str, user_message: str, mem
         {"role": "system", "content": system_prompt},
         {"role": "user", "content": user_content},
     ]
+
+
+def _retry_wait_seconds(error: groq.APIError) -> float | None:
+    """
+    Hata sonrası bir kez daha denemeden önce beklenecek süre; denenmeyecekse None. 429'da yalnızca
+    kısa Retry-After için, 5xx ve bağlantı hatasında kısa bir beklemeyle denenir; zaman aşımı denenmez.
+    """
+    if isinstance(error, groq.RateLimitError):
+        try:
+            wait = float(error.response.headers.get("retry-after", ""))
+        except ValueError:
+            return None
+        return wait if 0 <= wait <= settings.LLM_RETRY_MAX_WAIT_SECONDS else None
+    if isinstance(error, groq.APITimeoutError):
+        return None
+    if isinstance(error, (groq.InternalServerError, groq.APIConnectionError)):
+        return settings.LLM_SERVER_ERROR_RETRY_WAIT_SECONDS
+    return None
+
+
+def _create_completion(**request: object) -> object:
+    """
+    Groq isteğini gönderir. Süre bütçesi olmayan (arka plan) işte SDK'nın kendi zaman aşımı ve tekrarları
+    geçerlidir. Kullanıcının beklediği istekte SDK tekrarları kapalıdır: deneme başına kısa zaman aşımı
+    kullanılır ve yalnızca süre yetiyorsa bir kez daha denenir.
+    """
+    if remaining_seconds() is None:
+        return groq_client.chat.completions.create(**request)
+
+    require_time(settings.LLM_TIMEOUT_SECONDS)
+    client = groq_client.with_options(max_retries=0, timeout=settings.LLM_TIMEOUT_SECONDS)
+    try:
+        return client.chat.completions.create(**request)
+    except groq.APIError as error:
+        wait: float | None = _retry_wait_seconds(error)
+        if wait is None or remaining_seconds() < wait + settings.LLM_TIMEOUT_SECONDS:
+            raise
+        logger.warning(f"Groq isteği {wait:.1f} sn sonra bir kez daha denenecek: {type(error).__name__}")
+        time.sleep(wait)
+        return client.chat.completions.create(**request)
 
 
 @retry(
@@ -47,7 +89,7 @@ def call_groq(
     Groq hataları uygulama hatasına çevrilir: kota/yoğunluk ServiceBusyError, diğerleri UpstreamError.
     """
     try:
-        response = groq_client.chat.completions.create(
+        response = _create_completion(
             model=model,
             messages=messages,
             temperature=temperature,

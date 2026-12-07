@@ -6,6 +6,7 @@ from google.genai import errors as genai_errors
 from google.genai import types
 from agents.prompts import get_qwen_query_instruction
 from core.config import settings
+from core.deadline import remaining_seconds, require_time
 from core.errors import (
     DailyQuotaExceededError,
     EmbeddingQuotaExhaustedError,
@@ -19,7 +20,14 @@ from services.embedding.quota import get_quota_date, get_remaining_texts, select
 from services.sources.chunking import count_tokens
 
 logger = logging.getLogger(__name__)
-gemini_client = genai.Client(api_key=settings.GEMINI_API_KEY)
+# SDK varsayılanında zaman aşımı yoktur; takılan bir çağrı yükleme sırasını süresiz kilitlemesin
+gemini_client = genai.Client(
+    api_key=settings.GEMINI_API_KEY,
+    http_options=types.HttpOptions(
+        timeout=settings.EMBED_DOCUMENT_TIMEOUT_SECONDS * 1000,  # milisaniye
+        retry_options=types.HttpRetryOptions(attempts=1),
+    ),
+)
 
 
 def _format_texts_for_task(
@@ -89,6 +97,8 @@ def get_embeddings_batch(
         config_args["task_type"] = "RETRIEVAL_DOCUMENT" if task == "document" else "RETRIEVAL_QUERY"
         if task == "document" and title:
             config_args["title"] = title
+    if task == "query":
+        config_args["http_options"] = types.HttpOptions(timeout=settings.EMBED_QUERY_TIMEOUT_SECONDS * 1000)
 
     try:
         response = gemini_client.models.embed_content(
@@ -134,18 +144,22 @@ def request_cloudflare_embeddings(texts: list[str], model_name: str) -> list[lis
     """
     Verilen metinleri Cloudflare Workers AI'a gönderir ve vektör listesini döndürür.
     Kapasite dolu hatasında (3040) ayarlı sayıda yeniden dener; hatalar uygulama hatası olarak
-    fırlatılır. Dönen vektör sayısı metin sayısından farklıysa ValueError.
+    fırlatılır. Dönen vektör sayısı metin sayısından farklıysa ValueError. Süre bütçesi olan istekte
+    (kullanıcı sorgusu) kısa zaman aşımı kullanılır ve süre yetmiyorsa yeni deneme başlatılmaz.
     """
     if not settings.CF_ACCOUNT_ID or not settings.CF_API_TOKEN:
         raise ValueError("CF_ACCOUNT_ID ve CF_API_TOKEN .env dosyasinda tanimli olmali.")
     url: str = f"https://api.cloudflare.com/client/v4/accounts/{settings.CF_ACCOUNT_ID}/ai/run/{model_name}"
     headers: dict = {"Authorization": f"Bearer {settings.CF_API_TOKEN}"}
+    timeout: int = (
+        settings.CLOUDFLARE_TIMEOUT_SECONDS if remaining_seconds() is None
+        else settings.CLOUDFLARE_QUERY_TIMEOUT_SECONDS
+    )
 
     for attempt in range(settings.CLOUDFLARE_RETRY_ATTEMPTS + 1):
+        require_time(timeout)
         try:
-            response = httpx.post(
-                url, headers=headers, json={"text": texts}, timeout=settings.CLOUDFLARE_TIMEOUT_SECONDS
-            )
+            response = httpx.post(url, headers=headers, json={"text": texts}, timeout=timeout)
         except httpx.HTTPError as error:
             raise UpstreamError(f"Cloudflare: {error!r}") from error
         if response.status_code == 200:
@@ -307,6 +321,7 @@ def generate_query_embedding(query_text: str, model_name: str) -> list[float]:
             _format_texts_for_task([query_text], model_name, "query", None)[0]
         )
         take_embedding_budget(model_name, [query_tokens], is_query=True)
+        require_time(settings.EMBED_QUERY_TIMEOUT_SECONDS)  # sayaca yazmadan önce: gönderilmeyen sorgu sayılmasın
         add_embedding_usage(model_name, get_quota_date(), 1)
     vectors: list[list[float]] = get_embeddings_batch(
         texts=[query_text],

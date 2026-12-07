@@ -3,6 +3,7 @@ Uygulamanın hata sınıfları. Servisler ve sağlayıcı adaptörleri yalnızca
 HTTP durum koduna çevirme main.py'dedir. Her hata, kullanıcıya gösterilecek metnin
 anahtarını (core/messages.py) taşır.
 """
+from core.config import settings
 
 
 class AppError(Exception):
@@ -32,6 +33,10 @@ class ConflictError(AppError):
     """Kayıt var ama bu işlem için uygun durumda değil."""
 
 
+class FileTooLargeError(AppError):
+    """Yüklenen dosya boyut sınırını aşıyor."""
+
+
 class TooManyRequestsError(AppError):
     """Uygulamanın kendi sınırı doldu."""
 
@@ -40,12 +45,13 @@ class TooManyRequestsError(AppError):
 class ExternalServiceError(AppError):
     """
     Dış servis hatalarının tabanı. İsteğe bağlı adımlar bunu yakalayıp devam eder.
-    Kullanıcı mesajı sınıftan gelir; verilen log_detail yalnızca log'da görünür.
+    Kullanıcı mesajı sınıftan gelir; verilen log_detail yalnızca log'da görünür ve kısaltılır
+    (sağlayıcının hata gövdesi kullanıcı ya da belge metni içerebilir).
     """
 
     def __init__(self, log_detail: str = "") -> None:
         super().__init__()
-        self.args = (log_detail or self.message_key,)
+        self.args = ((log_detail or self.message_key)[:settings.LOG_ERROR_MAX_CHARS],)
 
 
 class ServiceBusyError(ExternalServiceError):

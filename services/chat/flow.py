@@ -7,6 +7,7 @@ import uuid
 
 from agents.prompts import format_chat_memory, format_contextual_question, format_retrieved_chunks, get_chat_system_prompt
 from core.config import settings
+from core.deadline import elapsed_seconds
 from core.errors import ConflictError, ExternalServiceError, InvalidInputError, NotFoundError
 from core.messages import get_message
 from db.chats import get_chat, get_recent_messages, save_chat_exchange
@@ -24,7 +25,8 @@ logger = logging.getLogger(__name__)
 def validate_chat_request(request: ChatRequest, session_id: str) -> list[dict]:
     """
     Modellere gitmeden önceki kontroller: mod, mesaj, belge sayısı, sohbetin ve belgelerin varlığı
-    ve hazır olması. Başka oturumun kaydı yokmuş gibi davranılır. Seçili belgelerin kayıtlarını döndürür.
+    ve hazır olması. Başka oturumun kaydı yokmuş gibi davranılır. request.doc_ids tekrarsız hale getirilir.
+    Seçili belgelerin kayıtlarını döndürür.
     """
     if request.mode == "legal":
         raise InvalidInputError("legal_mode_unavailable")
@@ -32,13 +34,15 @@ def validate_chat_request(request: ChatRequest, session_id: str) -> list[dict]:
         raise InvalidInputError("message_empty")
     if len(request.message) > settings.CHAT_MESSAGE_MAX_CHARS:
         raise InvalidInputError("message_too_long", limit=settings.CHAT_MESSAGE_MAX_CHARS)
-    if len(set(request.doc_ids)) > settings.CHAT_MAX_DOCUMENTS:
+    # Aynı kimliğin binlerce tekrarı veritabanı sorgusunu patlatmasın, sohbet kaydını da şişirmesin
+    request.doc_ids = list(dict.fromkeys(request.doc_ids))
+    if len(request.doc_ids) > settings.CHAT_MAX_DOCUMENTS:
         raise InvalidInputError("too_many_documents", limit=settings.CHAT_MAX_DOCUMENTS)
     if request.chat_id and get_chat(request.chat_id, session_id) is None:
         raise NotFoundError("chat_not_found")
 
     documents: list[dict] = get_documents_by_ids(request.doc_ids, session_id)
-    if len(documents) != len(set(request.doc_ids)):
+    if len(documents) != len(request.doc_ids):
         raise NotFoundError("sources_not_found")
     if any(doc["status"] != settings.DOC_STATUS_READY for doc in documents):
         raise ConflictError("documents_not_ready")
@@ -90,8 +94,8 @@ def _answer_from_chunks(
 ) -> tuple[ChatResponse, list[dict]]:
     """
     "follow_up" ise önceki cevabın chunk'larını kullanır, değilse (ya da yoksa) belgelerde arar.
-    Devam sorusu önceki chunk'larla cevapsız kalırsa belgede bir kez aranır. Cevabı ve doğrulanan
-    alıntıları döndürür.
+    Devam sorusu önceki chunk'larla cevapsız kalırsa ve süre uygunsa belgede bir kez aranır. Cevabı ve
+    doğrulanan alıntıları döndürür.
     """
     memory: str = format_chat_memory(recent_messages)
     is_follow_up: bool = route.intent == "follow_up"
@@ -122,7 +126,10 @@ def _answer_from_chunks(
         verified = []
 
     # Devam sorusu önceki chunk'larla cevapsız kaldıysa belgede bir kez aranır; olmazsa ilk cevap korunur
-    if used_previous_chunks and response.status == "not_found":
+    if (
+        used_previous_chunks and response.status == "not_found"
+        and elapsed_seconds() < settings.CHAT_OPTIONAL_STEP_CUTOFF_SECONDS
+    ):
         logger.info("Devam sorusu cevapsız kaldı, belgede aranıyor")
         try:
             new_chunks: list[dict] = retrieve_relevant_chunks(search_text, documents)

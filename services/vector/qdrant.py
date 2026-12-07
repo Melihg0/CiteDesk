@@ -8,6 +8,7 @@ from qdrant_client.http.exceptions import ApiException
 from qdrant_client.http.models import MatchAny, PointStruct, Filter, FieldCondition, FilterSelector
 
 from core.config import settings
+from core.deadline import require_time
 from core.errors import ServiceBusyError, VectorStoreError
 from db.qdrant_db import qdrant_client
 
@@ -77,11 +78,14 @@ def save_document_to_qdrant(
         vectors=vectors
     )
 
+    # Büyük belgede tek istek birkaç MB olur; paketler halinde gönderilir
+    batch_size: int = settings.QDRANT_UPSERT_BATCH_SIZE
     with _translate_qdrant_errors():
-        qdrant_client.upsert(
-            collection_name=target_collection,
-            points=points
-        )
+        for start in range(0, len(points), batch_size):
+            qdrant_client.upsert(
+                collection_name=target_collection,
+                points=points[start:start + batch_size]
+            )
 
     return target_collection
 
@@ -104,6 +108,18 @@ def delete_document_points(doc_id: str, collection_name: str | None) -> None:
         for name in collections:
             qdrant_client.delete(collection_name=name, points_selector=FilterSelector(filter=doc_filter), wait=True)
 
+def read_one_point_per_collection() -> None:
+    """
+    Her embedding koleksiyonundan bir noktanın yalnızca kimliğini okur; kümenin kullanılmadığı için
+    askıya alınmasını önler. Hiçbir şey yazmaz.
+    """
+    with _translate_qdrant_errors():
+        for model in settings.EMBEDDING_MODELS.values():
+            qdrant_client.scroll(
+                collection_name=model["collection"], limit=1, with_payload=False, with_vectors=False
+            )
+
+
 # =====================================================================
 # 3. ADIM: SORU VEKTÖRÜNE EN YAKIN PARÇALARI QDRANT'TAN ÇEKME
 # =====================================================================
@@ -116,6 +132,7 @@ def search_similar_chunks_in_qdrant(
     Qdrant koleksiyonunda verilen doc_ids'ye ait en benzer chunkslari
     cosine distance kullanarak arar ve döndürür.
     """
+    require_time(settings.QDRANT_TIMEOUT_SECONDS)
     with _translate_qdrant_errors():
         response = qdrant_client.query_points(
             collection_name=collection_name,

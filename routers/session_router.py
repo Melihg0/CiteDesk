@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends, Request, Response
 from fastapi.concurrency import run_in_threadpool
 
 from core.config import settings
+from core.deadline import now
 from models.schemas import SessionResponse
 from services.session.lifecycle import resolve_session
 from services.session.limits import get_usage, normalize_ip
@@ -20,6 +21,7 @@ async def attach_session(request: Request, call_next: Callable[[Request], Awaita
     if not request.url.path.startswith("/api/"):
         return await call_next(request)
 
+    request.state.started_at = now()  # süre bütçesi isteğin geldiği andan sayılır
     session_id: str = await run_in_threadpool(resolve_session, request.cookies.get(settings.SESSION_COOKIE_NAME))
     request.state.session_id = session_id
     response: Response = await call_next(request)
@@ -38,6 +40,11 @@ async def attach_session(request: Request, call_next: Callable[[Request], Awaita
 def get_session_id(request: Request) -> str:
     """İsteğin oturum kimliği (attach_session yazar)."""
     return request.state.session_id
+
+
+def get_started_at(request: Request) -> float:
+    """İsteğin geldiği an (attach_session yazar); süre bütçesi bundan sayılır."""
+    return request.state.started_at
 
 
 def get_client_ip(request: Request) -> str:

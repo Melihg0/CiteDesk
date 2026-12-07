@@ -22,7 +22,8 @@ from db.documents import count_documents_by_status, mark_document_failed, mark_d
 from services.chat.document_summary import generate_initial_summary
 from services.embedding.service import generate_document_embeddings
 from services.sources.chunking import chunk_extracted_pages
-from services.sources.pdf import check_pdf, extract_pages_from_pdf, save_uploaded_pdf
+from services.sources.library import discard_failed_document
+from services.sources.pdf import check_pdf, extract_pages_from_pdf, remove_pdf, save_uploaded_pdf
 from services.vector.qdrant import save_document_to_qdrant
 
 logger = logging.getLogger(__name__)
@@ -51,22 +52,36 @@ processing_executor = ThreadPoolExecutor(
 )
 
 
+def clean_title(filename: str | None) -> str:
+    """
+    İstemcinin gönderdiği dosya adından belge başlığı kurar: yol parçaları (/ ve \\) ile görünmeyen
+    karakterler atılır, uzun ad uzantısı korunarak TITLE_MAX_CHARS'a kısaltılır.
+    """
+    name: str = (filename or "").replace("\\", "/").rsplit("/", 1)[-1]
+    name = "".join(char for char in " ".join(name.split()) if char.isprintable())
+    if len(name) <= settings.TITLE_MAX_CHARS:
+        return name
+    stem, extension = os.path.splitext(name)
+    return (stem[:max(0, settings.TITLE_MAX_CHARS - len(extension))] + extension)[:settings.TITLE_MAX_CHARS]
+
+
 def upload_pdf(session_id: str, filename: str | None, uploaded_file: BinaryIO) -> dict:
     """
     Yüklenen PDF'i kaydeder ve ortak akışa verir. Uzantı ve sıra kontrolü dosya kaydedilmeden yapılır;
-    kontrolü geçemeyen dosya silinir. Yükleme cevabını döndürür.
+    kabul edilmeyen yüklemenin dosyası silinir. Yükleme cevabını döndürür.
     """
-    if not filename or not filename.lower().endswith(".pdf"):
+    title: str = clean_title(filename)
+    if not title.lower().endswith(".pdf"):
         raise InvalidInputError("pdf_only")
     if count_documents_by_status(settings.DOC_STATUS_PROCESSING) >= settings.UPLOAD_MAX_PENDING_DOCUMENTS:
         raise TooManyRequestsError("upload_queue_full")
 
     doc_id: str = str(uuid.uuid4())
-    pdf_path: str = save_uploaded_pdf(doc_id, filename, uploaded_file)
+    pdf_path: str = save_uploaded_pdf(doc_id, uploaded_file)
     try:
-        return submit_source(doc_id, session_id, "pdf", filename, pdf_path)
-    except InvalidInputError:
-        os.remove(pdf_path)
+        return submit_source(doc_id, session_id, "pdf", title, pdf_path)
+    except BaseException:
+        remove_pdf(doc_id)
         raise
 
 
@@ -76,7 +91,7 @@ def submit_source(doc_id: str, session_id: str, source_type: str, title: str, lo
     arka plana verir ve yükleme cevabını döndürür.
     """
     page_count, pages = SOURCE_TYPES[source_type].check(location)
-    chunks: list[dict] | None = None if pages is None else chunk_extracted_pages(pages)
+    chunks: list[dict] | None = None if pages is None else _chunk_pages(pages)
     chunk_count: int | None = None if chunks is None else len(chunks)
 
     save_document_record(
@@ -99,26 +114,36 @@ def submit_source(doc_id: str, session_id: str, source_type: str, title: str, lo
     }
 
 
+def _chunk_pages(pages: list[dict]) -> list[dict]:
+    """Parçaları chunk'lar; temizlikten sonra metin kalmıyorsa InvalidInputError."""
+    chunks: list[dict] = chunk_extracted_pages(pages)
+    if not chunks:
+        raise InvalidInputError("pdf_no_text")
+    return chunks
+
+
 def process_document_in_background(
         doc_id: str, source_type: str, title: str, location: str, chunks: list[dict] | None
 ) -> None:
     """
     Yüklemenin yavaş kısmı: (gerekirse metin çıkarma ve chunk'lama), embedding, Qdrant kaydı, ön özet,
     'ready' durumu. Ön özet 'ready'den önce üretilir; belge hazır göründüğünde özeti de yazılmış olur.
-    Özet hatası belgeyi bozmaz. Başka bir hatada belge 'failed' olur, hata log'a yazılır ve dosyası silinir.
+    Özet hatası belgeyi bozmaz. Başka bir hatada belge 'failed' olur, hata log'a yazılır; yazılmış
+    Qdrant noktaları ve dosyası silinir.
     """
+    written_collection: str | None = None  # Qdrant'a yazma başladıysa noktaların bulunabileceği koleksiyon
     try:
         if chunks is None:
-            chunks = chunk_extracted_pages(SOURCE_TYPES[source_type].extract(location))
+            chunks = _chunk_pages(SOURCE_TYPES[source_type].extract(location))
         vectors, used_model = generate_document_embeddings(chunks, title)
+        written_collection = settings.EMBEDDING_MODELS[used_model]["collection"]
         target_collection: str = save_document_to_qdrant(doc_id, chunks, vectors, used_model)
         generate_initial_summary(doc_id, title, chunks)
         mark_document_ready(doc_id, used_model, target_collection, len(chunks))
     except Exception as error:
         logger.exception(f"Belge işlenemedi (doc_id={doc_id})")
+        discard_failed_document(doc_id, written_collection)
         mark_document_failed(doc_id, get_failure_message(error))
-        if os.path.isfile(location):
-            os.remove(location)
 
 
 def get_failure_message(error: Exception) -> str:

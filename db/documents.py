@@ -91,15 +91,21 @@ def count_documents_by_status(status: str) -> int:
         return row["total"]
 
 
-def fail_stale_processing_documents(error_message: str) -> int:
-    """'processing' durumunda kalmış tüm belgeleri 'failed' yapar; güncellenen belge sayısını döndürür."""
+def fail_stale_processing_documents(error_message: str) -> list[str]:
+    """'processing' durumunda kalmış tüm belgeleri 'failed' yapar; güncellenen belgelerin kimliklerini döndürür."""
     with get_db_connection() as conn:
-        cursor = conn.execute(
-            "UPDATE documents SET status = ?, error_message = ? WHERE status = ?",
+        rows = conn.execute(
+            "UPDATE documents SET status = ?, error_message = ? WHERE status = ? RETURNING doc_id",
             (settings.DOC_STATUS_FAILED, error_message, settings.DOC_STATUS_PROCESSING)
-        )
+        ).fetchall()
         conn.commit()
-        return cursor.rowcount
+        return [row["doc_id"] for row in rows]
+
+
+def get_all_document_ids() -> set[str]:
+    """Bütün oturumların belge kimliklerini döndürür (diskte kaydı olmayan dosyaları bulmak için)."""
+    with get_db_connection() as conn:
+        return {row["doc_id"] for row in conn.execute("SELECT doc_id FROM documents").fetchall()}
 
 
 def list_documents(session_id: str) -> list[dict]:

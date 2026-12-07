@@ -8,7 +8,7 @@ logger = logging.getLogger(__name__)
 qdrant_client = QdrantClient(
     url=settings.QDRANT_URL,
     api_key=settings.QDRANT_API_KEY,
-    timeout=30,
+    timeout=settings.QDRANT_TIMEOUT_SECONDS,
     prefer_grpc=False,
     check_compatibility=False
 )

@@ -34,7 +34,7 @@ MESSAGES: dict[str, dict[str, str]] = {
     },
     # Sohbet
     "legal_mode_unavailable": {
-        "tr": "Hukuk modu henüz hazir değil.",
+        "tr": "Hukuk modu henüz hazır değil.",
         "en": "Legal mode is not available yet.",
     },
     "message_empty": {
@@ -54,7 +54,7 @@ MESSAGES: dict[str, dict[str, str]] = {
         "en": "Chat not found.",
     },
     "sources_not_found": {
-        "tr": "Seçilen kaynaklardan bazilari bulunamadi.",
+        "tr": "Seçilen kaynaklardan bazıları bulunamadı.",
         "en": "Some of the selected sources were not found.",
     },
     "documents_not_ready": {
@@ -79,7 +79,7 @@ MESSAGES: dict[str, dict[str, str]] = {
         "en": "PDF file not found.",
     },
     "pdf_only": {
-        "tr": "Sadece PDF (.pdf) formatinda dosya yükleyebilirsiniz.",
+        "tr": "Sadece PDF (.pdf) formatında dosya yükleyebilirsiniz.",
         "en": "You can only upload PDF (.pdf) files.",
     },
     "pdf_too_many_pages": {
@@ -87,8 +87,24 @@ MESSAGES: dict[str, dict[str, str]] = {
         "en": "A PDF can have at most {limit} pages (uploaded: {count}).",
     },
     "pdf_no_text": {
-        "tr": "PDF dosyasindan okunabilir metin çikarilamadi.",
+        "tr": "PDF dosyasından okunabilir metin çıkarılamadı.",
         "en": "No readable text could be extracted from the PDF.",
+    },
+    "pdf_invalid": {
+        "tr": "Dosya geçerli bir PDF değil.",
+        "en": "The file is not a valid PDF.",
+    },
+    "pdf_unreadable": {
+        "tr": "PDF dosyası açılamadı; dosya bozuk olabilir.",
+        "en": "The PDF could not be opened; the file may be damaged.",
+    },
+    "pdf_encrypted": {
+        "tr": "Şifreli PDF yüklenemiyor; şifresini kaldırıp tekrar yükleyin.",
+        "en": "Password-protected PDFs cannot be uploaded; remove the password and try again.",
+    },
+    "file_too_large": {
+        "tr": "Dosya en fazla {limit} MB olabilir.",
+        "en": "The file can be at most {limit} MB.",
     },
     "document_processing": {
         "tr": "Belge hâlâ işleniyor; işlem bitince silebilirsiniz.",

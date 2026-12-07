@@ -3,6 +3,7 @@
 
 const MAX_DOCS = 5;            // backend CHAT_MAX_DOCUMENTS
 const MAX_CHARS = 2000;        // backend CHAT_MESSAGE_MAX_CHARS
+const MAX_FILE_MB = 20;        // backend MAX_UPLOAD_BYTES
 const POLL_MS = 3000;          // işlenen belge varken listenin yenilenme aralığı
 const SIDEBAR_KEY = "citedesk.sidebar";  // sol kenar tercihi (localStorage)
 
@@ -308,6 +309,11 @@ async function uploadFile(file) {
   if (!file) return;
   if (!file.name.toLowerCase().endsWith(".pdf")) {
     toast("error", "Yalnızca PDF yüklenebilir", file.name);
+    return;
+  }
+  if (file.size > MAX_FILE_MB * 1024 * 1024) {   // büyük dosya boşuna gönderilmesin
+    toast("error", `Dosya en fazla ${MAX_FILE_MB} MB olabilir`, file.name);
+    els.fileInput.value = "";
     return;
   }
   const form = new FormData();

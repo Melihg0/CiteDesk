@@ -2,6 +2,7 @@ import logging
 
 from agents.prompts import get_document_summary_prompt, get_summary_translation_prompt
 from core.config import settings
+from core.deadline import elapsed_seconds
 from core.errors import ExternalServiceError
 from db.documents import update_initial_summary
 from models.schemas import ChatResponse, DocumentSummary, SummaryTranslation
@@ -87,7 +88,8 @@ def translate_summaries(summaries: list[str], language: str) -> list[str]:
 def build_overview_response(documents: list[dict], language: str) -> ChatResponse | None:
     """
     Seçili belgelerin hazır ön özetlerinden "summary" durumlu bir ChatResponse kurar. Dili sorunun
-    dilinden (language) farklı olan özetler çevrilir; language boşsa çeviri yapılmaz. Birden fazla
+    dilinden (language) farklı olan özetler çevrilir; language boşsa ya da istek uzun sürdüyse çeviri
+    yapılmaz. Birden fazla
     belgede her özet başlığıyla alt alta gelir. Belgelerden biri bile özetsizse None döner
     (sohbet akışı normal aramaya devam eder).
     """
@@ -99,7 +101,7 @@ def build_overview_response(documents: list[dict], language: str) -> ChatRespons
         index for index, document in enumerate(documents)
         if language and (document["summary_language"] or "").lower() != language.lower()
     ]
-    if foreign:
+    if foreign and elapsed_seconds() < settings.CHAT_OPTIONAL_STEP_CUTOFF_SECONDS:
         translated: list[str] = translate_summaries([summaries[index] for index in foreign], language)
         for index, text in zip(foreign, translated):
             summaries[index] = text

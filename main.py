@@ -12,6 +12,7 @@ from core.errors import (
     AppError,
     ConflictError,
     ExternalServiceError,
+    FileTooLargeError,
     InvalidInputError,
     NotFoundError,
     ServiceBusyError,
@@ -26,7 +27,7 @@ from routers.document_router import router as document_router
 from routers.session_router import attach_session
 from routers.session_router import router as session_router
 from services.session.lifecycle import start_cleanup, stop_cleanup
-from services.sources.library import fail_interrupted_documents
+from services.sources.library import delete_orphan_pdfs, fail_interrupted_documents, start_discarding_points
 from services.sources.pipeline import shutdown_processing
 
 # Uygulama hatalarının HTTP durum kodları; alt sınıf listede yoksa en yakın üst sınıfın kodu geçerlidir
@@ -34,6 +35,7 @@ STATUS_BY_ERROR: dict[type[AppError], int] = {
     InvalidInputError: 400,
     NotFoundError: 404,
     ConflictError: 409,
+    FileTooLargeError: 413,
     TooManyRequestsError: 429,
     ServiceBusyError: 429,
     UpstreamError: 502,
@@ -47,12 +49,16 @@ logger = logging.getLogger(__name__)
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     init_sqlite()
-    stale_count: int = fail_interrupted_documents()
-    if stale_count:
-        logger.warning(f"{stale_count} belge 'işleniyor' durumunda kalmıştı, 'hata' yapıldı.")
+    stale_ids: list[str] = fail_interrupted_documents()
+    if stale_ids:
+        logger.warning(f"{len(stale_ids)} belge 'işleniyor' durumunda kalmıştı, 'hata' yapıldı.")
     init_qdrant()
+    start_discarding_points(stale_ids)
     # Yarım kalan belgeler 'hata' yapıldıktan sonra başlar; geliştirmede kapalıdır
     if settings.CLEANUP_ENABLED:
+        orphan_count: int = delete_orphan_pdfs()
+        if orphan_count:
+            logger.warning(f"Kaydı olmayan {orphan_count} PDF silindi.")
         start_cleanup()
     yield
     stop_cleanup()

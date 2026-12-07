@@ -30,7 +30,8 @@ def route_question(message: str, recent_messages: list[dict]) -> QuestionRoute:
             temperature=settings.ROUTER_TEMPERATURE,
         )
         logger.info(
-            f"Soru çözümleme: intent={route.intent}, language={route.language}, search_query={route.search_query!r}"
+            f"Soru çözümleme: intent={route.intent}, language={route.language}, "
+            f"search_query={route.search_query[:settings.LOG_QUESTION_MAX_CHARS]!r}"
         )
         return route
     except ExternalServiceError as error:

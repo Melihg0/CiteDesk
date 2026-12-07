@@ -61,7 +61,8 @@ class Settings:
     # Cloudflare Workers AI istek ayarları (Cloudflare günlük sayaç ve dakikalık sınırlayıcı kullanmaz)
     CLOUDFLARE_MAX_TEXTS_PER_REQUEST: int = 100  # İstek başına en fazla metin (150 kısa metin denendi, geçti)
     CLOUDFLARE_MAX_CHARS_PER_REQUEST: int = 75000  # İstek başına toplam karakter: 108.000 geçti, 120.000 "input too big" (%70 payla)
-    CLOUDFLARE_TIMEOUT_SECONDS: int = 60         # Tek isteğin en fazla bekleme süresi
+    CLOUDFLARE_TIMEOUT_SECONDS: int = 60         # Belge paketi isteğinin en fazla bekleme süresi
+    CLOUDFLARE_QUERY_TIMEOUT_SECONDS: int = 10   # Kullanıcının beklediği sorgu isteğinin en fazla bekleme süresi
     CLOUDFLARE_RETRY_ATTEMPTS: int = 2           # Kapasite dolu (3040) hatasında yeniden deneme sayısı
     CLOUDFLARE_RETRY_WAIT_SECONDS: int = 5       # Yeniden denemeler arası bekleme
     CLOUDFLARE_DAILY_LIMIT_CODE: int = 3036      # Günlük ücretsiz hak bitti
@@ -84,7 +85,12 @@ class Settings:
     UPLOAD_DIR: str = "uploads"
     STATIC_DIR: str = "static"  # Arayüz dosyaları (index.html, style.css, app.js); main.py /static'e bağlar
     MAX_PDF_PAGES: int = 100  # PDF başına en fazla sayfa; embedding'den önce kontrol edilir
-    UPLOAD_MAX_PARALLEL_JOBS: int = 2  # Aynı anda arka planda işlenen en fazla yükleme; fazlası sırada "processing" bekler
+    MAX_UPLOAD_BYTES: int = 20 * 1024 * 1024  # Yüklenen dosya üst sınırı (20 MB); aşan dosya 413 alır
+    UPLOAD_COPY_BLOCK_BYTES: int = 1024 * 1024  # Dosya diske bu boyuttaki bloklarla kopyalanır
+    PDF_SIGNATURE_WINDOW_BYTES: int = 1024  # "%PDF-" imzası dosyanın bu kadarlık başında aranır
+    TITLE_MAX_CHARS: int = 200  # Belge başlığı (dosya adı) üst sınırı; modellere de bu başlık gider
+    # Aynı anda tek yükleme işlenir, diğerleri sırada "processing" bekler: iki iş aynı günlük hakkı "yeter" göremez
+    UPLOAD_MAX_PARALLEL_JOBS: int = 1
     UPLOAD_MAX_PENDING_DOCUMENTS: int = 15  # "processing" durumundaki (çalışan + sırada bekleyen) en fazla belge; dolunca yükleme 429
     # Belge durumları (SQLite documents.status)
     DOC_STATUS_PROCESSING: str = "processing"  # yükleme arka planda sürüyor
@@ -100,6 +106,27 @@ class Settings:
     EMBED_QUERY_MAX_WAIT_SECONDS: int = 20  # Sorgu bütçe bulamazsa en fazla bu kadar bekler, sonra hata
     EMBED_QUERY_DAILY_RESERVE: int = 80     # Her Gemini modelinin günlük hakkından sohbet sorgularına ayrılan metin sayısı
     TOP_K_CHUNKS: int = 4          # Soru sorulduğunda Qdrant'tan çekilecek en alakalı parça sayısı
+    QDRANT_UPSERT_BATCH_SIZE: int = 64  # Tek upsert isteğinde gönderilen en fazla nokta
+
+    # Sohbet isteğinin süre bütçesi (Cloudflare 100 saniyede cevap gelmezse 524 döndürür). Her dış çağrı,
+    # kendi zaman aşımı kadar süre kalmadıysa başlatılmaz ve istek 429 alır
+    CHAT_TIME_BUDGET_SECONDS: int = 80
+    CHAT_OPTIONAL_STEP_CUTOFF_SECONDS: int = 50  # Bu süre geçtiyse yedek arama ve özet çevirisi atlanır
+
+    # Dış servis zaman aşımları
+    LLM_TIMEOUT_SECONDS: int = 20                # Kullanıcının beklediği işte tek LLM denemesi
+    LLM_RETRY_MAX_WAIT_SECONDS: int = 10         # 429'daki Retry-After bundan uzunsa tekrar denenmez
+    LLM_SERVER_ERROR_RETRY_WAIT_SECONDS: int = 1  # 5xx ve bağlantı hatasında tekrar öncesi bekleme
+    EMBED_QUERY_TIMEOUT_SECONDS: int = 10        # Sorgu embedding'i (Gemini 10 sn'den kısasını kabul etmiyor)
+    EMBED_DOCUMENT_TIMEOUT_SECONDS: int = 60     # Belge embedding paketi (arka plan)
+    QDRANT_TIMEOUT_SECONDS: int = 15             # Qdrant arama, yazma ve silme
+    # Ücretsiz Qdrant kümesi 1 hafta kullanılmazsa askıya alınır; her koleksiyondan en geç bu aralıkla okunur
+    QDRANT_KEEPALIVE_INTERVAL_SECONDS: int = 3 * 24 * 60 * 60
+
+    # Log'a yazılan metinlerin üst sınırları (belge metni hiç yazılmaz)
+    LOG_QUESTION_MAX_CHARS: int = 300            # Kullanıcı sorusu ve arama sorusu
+    LOG_QUOTE_MAX_CHARS: int = 150               # Alıntı
+    LOG_ERROR_MAX_CHARS: int = 300               # Dış servis hata ayrıntısı (cevap metni içerebilir)
 
     # Groq LLM çağrı ayarları
     RAG_CHAT_TEMPERATURE: float = 0.3           # Genel sohbet: alıntı doğruluğu için düşük

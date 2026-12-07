@@ -2,6 +2,7 @@ import logging
 import threading
 import time
 from core.config import settings
+from core.deadline import remaining_seconds
 from core.errors import EmbeddingRateLimitError
 
 logger = logging.getLogger(__name__)
@@ -18,7 +19,8 @@ def take_embedding_budget(model_name: str, token_costs: list[int], is_query: boo
     chunk'ların token maliyetleridir; baştan başlayarak bütçeye sığan chunk sayısını
     kayda yazar ve döndürür (en az 1). Hiç sığmıyorsa en eski kayıt pencereden çıkana
     kadar bekler. Belge yüklemesi (is_query=False) sorgu payını kullanamaz; sorgu ise
-    EMBED_QUERY_MAX_WAIT_SECONDS içinde bütçe bulamazsa EmbeddingRateLimitError fırlatır.
+    EMBED_QUERY_MAX_WAIT_SECONDS (ve isteğin kalan süresi) içinde bütçe bulamazsa
+    EmbeddingRateLimitError fırlatır.
     """
     limits: dict = settings.EMBEDDING_MODELS[model_name]
     max_tokens: int = limits["tokens_per_minute"]
@@ -26,6 +28,12 @@ def take_embedding_budget(model_name: str, token_costs: list[int], is_query: boo
     if not is_query:
         max_tokens -= settings.EMBED_QUERY_RESERVE_TOKENS
         max_texts -= settings.EMBED_QUERY_RESERVE_TEXTS
+
+    max_wait: float = settings.EMBED_QUERY_MAX_WAIT_SECONDS
+    remaining: float | None = remaining_seconds()
+    if remaining is not None:
+        # Beklemeden sonra embedding çağrısının kendisine de süre kalmalı
+        max_wait = min(max_wait, remaining - settings.EMBED_QUERY_TIMEOUT_SECONDS)
 
     started_at: float = time.monotonic()
     while True:
@@ -62,7 +70,7 @@ def take_embedding_budget(model_name: str, token_costs: list[int], is_query: boo
                 )
             wait_seconds: float = log[0][0] + WINDOW_SECONDS - now + 0.1
 
-        if is_query and (time.monotonic() - started_at) + wait_seconds > settings.EMBED_QUERY_MAX_WAIT_SECONDS:
+        if is_query and (time.monotonic() - started_at) + wait_seconds > max_wait:
             raise EmbeddingRateLimitError("Embedding bütçesi dolu, sorgu için bekleme süresi aşıldı.")
         logger.info(f"Embedding bütçesi dolu [{model_name}], {wait_seconds:.1f} sn bekleniyor")
         time.sleep(wait_seconds)
