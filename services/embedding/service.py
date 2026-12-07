@@ -48,8 +48,8 @@ def _format_texts_for_task(
 
 def _translate_gemini_error(error: genai_errors.APIError) -> ExternalServiceError:
     """
-    Gemini hatasini uygulama hatasina çevirir. HTTP 429 ve quotaId içinde "PerDay" günlük kota,
-    diger 429 yoğunluk, kalanlar dis servis hatasidir.
+    Gemini hatasını uygulama hatasına çevirir. HTTP 429 ve quotaId içinde "PerDay" günlük kota,
+    diğer 429 yoğunluk, kalanlar dış servis hatasıdır.
     """
     detail: str = f"Gemini: {error!r}"
     if error.code != 429:
@@ -121,7 +121,7 @@ def get_embeddings_batch(
 # 1B. ADIM: CLOUDFLARE'DE TEK BİR METİN PAKETİNİ VEKTÖRE ÇEVİRME
 # =====================================================================
 def _translate_cloudflare_error(status_code: int, cf_code: int | None, message: str) -> ExternalServiceError:
-    """Cloudflare hata kodunu uygulama hatasina çevirir: günlük hak, kapasite ya da dis servis hatasi."""
+    """Cloudflare hata kodunu uygulama hatasına çevirir: günlük hak, kapasite ya da dış servis hatası."""
     detail: str = f"Cloudflare (HTTP {status_code}, kod {cf_code}): {message}"
     if cf_code == settings.CLOUDFLARE_DAILY_LIMIT_CODE:
         return DailyQuotaExceededError(detail)
@@ -133,8 +133,8 @@ def _translate_cloudflare_error(status_code: int, cf_code: int | None, message: 
 def request_cloudflare_embeddings(texts: list[str], model_name: str) -> list[list[float]]:
     """
     Verilen metinleri Cloudflare Workers AI'a gönderir ve vektör listesini döndürür.
-    Kapasite dolu hatasinda (3040) ayarli sayida yeniden dener; hatalar uygulama hatasi olarak
-    firlatilir. Dönen vektör sayisi metin sayisindan farkliysa ValueError.
+    Kapasite dolu hatasında (3040) ayarlı sayıda yeniden dener; hatalar uygulama hatası olarak
+    fırlatılır. Dönen vektör sayısı metin sayısından farklıysa ValueError.
     """
     if not settings.CF_ACCOUNT_ID or not settings.CF_API_TOKEN:
         raise ValueError("CF_ACCOUNT_ID ve CF_API_TOKEN .env dosyasinda tanimli olmali.")

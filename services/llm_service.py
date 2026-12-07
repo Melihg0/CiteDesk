@@ -43,8 +43,8 @@ def call_groq(
     Messages listesini Groq'a strict JSON şemasiyla gönderir, cevabi
     response_model ile doğrular ve doğrulanmiş Pydantic nesnesini döndürür.
     Cevap yarida kesilirse LLMOutputTruncatedError firlatir (tekrar denenmez);
-    şema doğrulama hatasinda tenacity bir kez daha dener, yine olmazsa LLMInvalidOutputError.
-    Groq hatalari uygulama hatasina çevrilir: kota/yoğunluk ServiceBusyError, digerleri UpstreamError.
+    şema doğrulama hatasında tenacity bir kez daha dener, yine olmazsa LLMInvalidOutputError.
+    Groq hataları uygulama hatasına çevrilir: kota/yoğunluk ServiceBusyError, diğerleri UpstreamError.
     """
     try:
         response = groq_client.chat.completions.create(

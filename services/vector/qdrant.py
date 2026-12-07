@@ -14,7 +14,7 @@ from db.qdrant_db import qdrant_client
 
 @contextmanager
 def _translate_qdrant_errors() -> Iterator[None]:
-    """Blok içindeki Qdrant hatalarini uygulama hatasina çevirir."""
+    """Blok içindeki Qdrant hatalarını uygulama hatasına çevirir."""
     try:
         yield
     except ResourceExhaustedResponse as error:
