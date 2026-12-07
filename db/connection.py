@@ -84,6 +84,14 @@ def init_sqlite() -> None:
                 PRIMARY KEY (model_name, usage_date)
             )
         """)
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS llm_usage (
+                model_name TEXT NOT NULL,
+                usage_date TEXT NOT NULL,
+                used_requests INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY (model_name, usage_date)
+            )
+        """)
         conn.execute("CREATE INDEX IF NOT EXISTS idx_documents_session ON documents (session_id)")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_chats_session ON chats (session_id)")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_chat_messages_chat ON chat_messages (chat_id)")

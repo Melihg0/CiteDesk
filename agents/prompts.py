@@ -18,15 +18,15 @@ def format_message_lines(messages: list[dict], max_chars: int) -> list[str]:
     return lines
 
 
-def format_chat_memory(messages: list[dict]) -> str:
+def format_chat_memory(messages: list[dict], max_chars: int = settings.CHAT_MEMORY_MESSAGE_MAX_CHARS) -> str:
     """
     Sohbetin son mesajlarını modele giden hafıza başlığına çevirir.
-    Mesaj yoksa boş metin döndürür. Her mesaj en fazla CHAT_MEMORY_MESSAGE_MAX_CHARS karakterdir.
+    Mesaj yoksa boş metin döndürür. Her mesaj en fazla max_chars karakterdir.
     """
     if not messages:
         return ""
 
-    lines: list[str] = format_message_lines(messages, settings.CHAT_MEMORY_MESSAGE_MAX_CHARS)
+    lines: list[str] = format_message_lines(messages, max_chars)
 
     return (
         "CONVERSATION MEMORY (context only): Use it solely to understand what the QUESTION refers to, "

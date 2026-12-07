@@ -76,10 +76,46 @@ class Settings:
         "@cf/qwen/qwen3-embedding-0.6b",
     ]
 
-    MODEL_LEGAL_JSON: str = "qwen/qwen3.8-27b"       # Hukuk Modu & Yapılandırılmış JSON
-    MODEL_RAG_CHAT: str = "openai/gpt-oss-120b"      # Genel RAG Sohbeti & Harmanlama
-    MODEL_ROUTER_QUIZ: str = "openai/gpt-oss-20b"    # Otonom Router, Quiz & Hafıza Özeti
     MODEL_WHISPER: str = "whisper-large-v3"          # YouTube Ses Transkripsiyonu
+
+    # LLM modelleri: model adı -> sağlayıcı. Günlük ve dakikalık sınırı yazılan modellerde istekler yerelde
+    # sayılır ve sınırdaki modele istek gönderilmez (değerler AI Studio'dan)
+    LLM_MODELS: dict[str, dict] = {
+        "gemini-3.5-flash-lite": {
+            "provider": "gemini",
+            "requests_per_minute": 15,
+            "tokens_per_minute": 250_000,
+            "requests_per_day": 500,
+        },
+        "gemini-3.1-flash-lite": {
+            "provider": "gemini",
+            "requests_per_minute": 15,
+            "tokens_per_minute": 250_000,
+            "requests_per_day": 500,
+        },
+        "openai/gpt-oss-120b": {"provider": "groq"},
+        "openai/gpt-oss-20b": {"provider": "groq"},
+    }
+    # Model zincirleri: sırayla denenen (model, düşünme düzeyi) çiftleri. Kullanıcının soru hakkından düşen iş
+    # "answer" zincirine, gerisi "helper" zincirine gider
+    LLM_CHAINS: dict[str, list[tuple[str, str]]] = {
+        "answer": [
+            ("gemini-3.5-flash-lite", "low"),
+            ("openai/gpt-oss-120b", "low"),
+            ("gemini-3.1-flash-lite", "low"),
+        ],
+        "helper": [
+            ("openai/gpt-oss-20b", "low"),
+            ("gemini-3.1-flash-lite", "minimal"),
+        ],
+    }
+    LLM_TIMEOUT_SECONDS: int = 20              # Kullanıcının beklediği işte tek model denemesi
+    LLM_BACKGROUND_TIMEOUT_SECONDS: int = 10   # Arka plan işinde tek deneme (Gemini 10 sn'den kısasını kabul etmiyor)
+    LLM_COOLDOWN_SECONDS: int = 60             # Hata veren model (ya da bağlanılamayan sağlayıcı) bu kadar atlanır
+    LLM_LONG_COOLDOWN_SECONDS: int = 60 * 60   # Günlük hakkı bitmiş sayılan model bu kadar atlanır
+    # Model arada hiç cevap vermeden art arda bu kadar yoğunluk hatası verirse günlük hakkı bitmiş sayılır
+    LLM_OVERLOAD_STREAK_LIMIT: int = 3
+    LLM_TOKEN_ESTIMATE_MARGIN: float = 1.1     # tiktoken (o200k) sayımına eklenen pay
     # Database and file paths
     SQLITE_DB_PATH: str = os.path.join("db", "citedesk.db")
     UPLOAD_DIR: str = "uploads"
@@ -120,9 +156,6 @@ class Settings:
     CHAT_OPTIONAL_STEP_CUTOFF_SECONDS: int = 50  # Bu süre geçtiyse yedek arama ve özet çevirisi atlanır
 
     # Dış servis zaman aşımları
-    LLM_TIMEOUT_SECONDS: int = 20                # Kullanıcının beklediği işte tek LLM denemesi
-    LLM_RETRY_MAX_WAIT_SECONDS: int = 10         # 429'daki Retry-After bundan uzunsa tekrar denenmez
-    LLM_SERVER_ERROR_RETRY_WAIT_SECONDS: int = 1  # 5xx ve bağlantı hatasında tekrar öncesi bekleme
     EMBED_QUERY_TIMEOUT_SECONDS: int = 10        # Sorgu embedding'i (Gemini 10 sn'den kısasını kabul etmiyor)
     EMBED_DOCUMENT_TIMEOUT_SECONDS: int = 60     # Belge embedding paketi (arka plan)
     QDRANT_TIMEOUT_SECONDS: int = 15             # Qdrant arama, yazma ve silme
@@ -134,11 +167,12 @@ class Settings:
     LOG_QUOTE_MAX_CHARS: int = 150               # Alıntı
     LOG_ERROR_MAX_CHARS: int = 300               # Dış servis hata ayrıntısı (cevap metni içerebilir)
 
-    # Groq LLM çağrı ayarları
-    RAG_CHAT_TEMPERATURE: float = 0.3           # Genel sohbet: alıntı doğruluğu için düşük
-    RAG_CHAT_MAX_COMPLETION_TOKENS: int = 1800  # Genel sohbet cevap üst sınırı (reasoning dahil)
-    RAG_CHAT_REASONING_EFFORT: str = "low"      # gpt-oss modelleri için reasoning düzeyi
-    LLM_SCHEMA_RETRY_ATTEMPTS: int = 2          # JSON şema doğrulama hatasında toplam deneme sayısı
+    # İstek bütçeleri: her istek hangi modele giderse gitsin Groq'un dakikada 8.000 token sınırına sığacak
+    # boyutta kurulur (giriş + cevap payı en fazla 7.000). Sıcaklık yalnızca Groq modellerine gönderilir
+    # Genel sohbet
+    RAG_CHAT_TEMPERATURE: float = 0.3           # Alıntı doğruluğu için düşük
+    RAG_CHAT_MAX_INPUT_TOKENS: int = 5200
+    RAG_CHAT_MAX_COMPLETION_TOKENS: int = 1800  # Cevap üst sınırı (düşünme dahil)
 
     # Sohbet retrieval ayarları
     RRF_K: int = 60  # Reciprocal Rank Fusion sabiti: puan = 1 / (RRF_K + sıra)
@@ -152,20 +186,26 @@ class Settings:
     # Sohbet hafızası
     CHAT_MEMORY_KEEP_MESSAGES: int = 2         # Modele hafıza olarak giden son mesaj sayısı (1 soru + 1 cevap)
     CHAT_MEMORY_MESSAGE_MAX_CHARS: int = 900   # Hafızadaki her mesajın en fazla karakter sayısı
+    CHAT_MEMORY_MIN_MESSAGES: int = 2          # İstek bütçesi aşılınca hafızada en az bu kadar son mesaj kalır
+    CHAT_MEMORY_SHORT_MESSAGE_CHARS: int = 450  # Bütçe hâlâ aşılıyorsa mesajlar bu uzunluğa kısaltılır
     CHAT_MESSAGE_MAX_CHARS: int = 2000         # Kullanıcı mesajının en fazla karakter sayısı (~300 kelime)
     CHAT_MAX_DOCUMENTS: int = 5                # Bir sohbette birlikte seçilebilecek en fazla belge
     CHAT_LIST_LIMIT: int = 30                  # Geçmiş sohbetler listesinde gösterilen en fazla sohbet
     CHAT_HISTORY_MAX_MESSAGES: int = 200       # Eski sohbet açılınca döndürülen en fazla mesaj
 
     # Soru çözümleme (küçük model, services/chat/question_rewrite.py)
+    ROUTER_MAX_INPUT_TOKENS: int = 1400
     ROUTER_MAX_COMPLETION_TOKENS: int = 800    # Soru çözümleme cevabı üst sınırı (reasoning dahil)
     ROUTER_TEMPERATURE: float = 0.0            # Aynı mesaja hep aynı sonucu versin
     ROUTER_MESSAGE_MAX_CHARS: int = 600        # Küçük modele giden her önceki mesajın en fazla karakter sayısı
+    ROUTER_SHORT_MESSAGE_MAX_CHARS: int = 300  # İstek bütçesi aşılınca önceki mesajlar bu uzunluğa kısaltılır
 
     # Belge ön özeti (küçük model, services/chat/document_summary.py)
-    SUMMARY_MAX_INPUT_CHARS: int = 12000       # Özete giren seçki metninin en fazla karakteri (~3.600 token; küçük modelin 8.000 TPM sınırı için)
+    SUMMARY_MAX_INPUT_CHARS: int = 12000       # Özete giren seçki metninin en fazla karakteri
+    SUMMARY_MAX_INPUT_TOKENS: int = 4400       # İstek bu bütçeyi aşarsa (rakam yoğun metin) seçki küçültülür
     SUMMARY_TEMPERATURE: float = 0.2           # Özet için düşük; yaratıcılık istenmiyor
     SUMMARY_MAX_COMPLETION_TOKENS: int = 600   # Özet cevabı üst sınırı (reasoning dahil; özet ~200 token)
     TRANSLATE_TEMPERATURE: float = 0.0         # Çeviride yaratıcılık istenmiyor
+    TRANSLATE_MAX_INPUT_TOKENS: int = 1600
     TRANSLATE_MAX_COMPLETION_TOKENS: int = 2000  # CHAT_MAX_DOCUMENTS özetin tek çağrıda çevirisi (reasoning dahil)
 settings = Settings()

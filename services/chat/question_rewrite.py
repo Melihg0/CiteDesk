@@ -4,28 +4,25 @@ from agents.prompts import format_message_lines, get_question_route_prompt
 from core.config import settings
 from core.errors import ExternalServiceError
 from models.schemas import QuestionRoute
-from services.llm_service import call_groq
+from services.llm.budget import count_prompt_tokens
+from services.llm.chain import call_llm
 
 logger = logging.getLogger(__name__)
 
 
 def route_question(message: str, recent_messages: list[dict]) -> QuestionRoute:
     """
-    Sohbetin yeni mesajını son mesajlarla birlikte küçük modele gönderir; modelin verdiği
+    Sohbetin yeni mesajını son mesajlarla birlikte yardımcı zincire gönderir; modelin verdiği
     soru türünü (intent), sohbetten bağımsız arama sorusunu (search_query) ve mesajın dilini
     (language) döndürür. Küçük model hata verirse cevabı bozmamak için mesajı olduğu gibi yeni soru
     sayar; dil boş (bilinmiyor) kalır.
     """
-    history: str = "\n".join(format_message_lines(recent_messages, settings.ROUTER_MESSAGE_MAX_CHARS)) or "(none)"
-    messages: list[dict] = [
-        {"role": "system", "content": get_question_route_prompt()},
-        {"role": "user", "content": f"RECENT MESSAGES:\n{history}\n\nNEW MESSAGE:\n{message}"},
-    ]
+    messages: list[dict] = _build_route_messages(message, recent_messages)
     try:
-        route: QuestionRoute = call_groq(
-            messages=messages,
-            model=settings.MODEL_ROUTER_QUIZ,
-            response_model=QuestionRoute,
+        route, _ = call_llm(
+            "helper",
+            messages,
+            QuestionRoute,
             max_completion_tokens=settings.ROUTER_MAX_COMPLETION_TOKENS,
             temperature=settings.ROUTER_TEMPERATURE,
         )
@@ -37,6 +34,24 @@ def route_question(message: str, recent_messages: list[dict]) -> QuestionRoute:
     except ExternalServiceError as error:
         logger.warning(f"Soru çözümleme başarısız, normal aramaya geçiliyor: {error!r}")
         return QuestionRoute(intent="new_question", search_query=message, language="")
+
+
+def _build_route_messages(message: str, recent_messages: list[dict]) -> list[dict]:
+    """
+    Soru çözümleme isteğini kurar. ROUTER_MAX_INPUT_TOKENS aşılırsa önceki mesajlar önce kısaltılır,
+    sonra çıkarılır; yeni mesaj olduğu gibi kalır.
+    """
+    history_limits: tuple[int, ...] = (settings.ROUTER_MESSAGE_MAX_CHARS, settings.ROUTER_SHORT_MESSAGE_MAX_CHARS, 0)
+    for max_chars in history_limits:
+        lines: list[str] = format_message_lines(recent_messages, max_chars) if max_chars else []
+        history: str = "\n".join(lines) or "(none)"
+        messages: list[dict] = [
+            {"role": "system", "content": get_question_route_prompt()},
+            {"role": "user", "content": f"RECENT MESSAGES:\n{history}\n\nNEW MESSAGE:\n{message}"},
+        ]
+        if count_prompt_tokens(messages) <= settings.ROUTER_MAX_INPUT_TOKENS:
+            break
+    return messages
 
 
 def build_search_text(message: str, search_query: str, previous_question: str | None = None) -> str:

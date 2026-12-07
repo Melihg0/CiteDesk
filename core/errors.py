@@ -3,6 +3,8 @@ Uygulamanın hata sınıfları. Servisler ve sağlayıcı adaptörleri yalnızca
 HTTP durum koduna çevirme main.py'dedir. Her hata, kullanıcıya gösterilecek metnin
 anahtarını (core/messages.py) taşır.
 """
+from enum import StrEnum
+
 from core.config import settings
 
 
@@ -78,12 +80,27 @@ class UpstreamError(ExternalServiceError):
     message_key = "upstream_failed"
 
 
-class LLMInvalidOutputError(UpstreamError):
-    """Model cevabı beklenen JSON şemasına uymuyor."""
+class LLMChainUnavailableError(ServiceBusyError):
+    """Zincirdeki hiçbir model kullanılabilir cevap vermedi ya da süre yetmedi."""
 
 
-class LLMOutputTruncatedError(UpstreamError):
-    """Model cevabı token sınırına takılıp yarıda kesildi."""
+class FailureReason(StrEnum):
+    """Tek bir model denemesinin başarısızlık nedeni; zincirin ne yapacağını belirler."""
+
+    OVERLOADED = "overloaded"      # 5xx, zaman aşımı, yarıda kopan bağlantı
+    UNREACHABLE = "unreachable"    # sağlayıcıya bağlanılamadı
+    MINUTE_LIMIT = "minute_limit"  # dakikalık 429
+    DAILY_LIMIT = "daily_limit"    # günlük 429
+    REJECTED = "rejected"          # diğer 4xx: istek ya da model reddedildi
+    BAD_OUTPUT = "bad_output"      # model cevap verdi ama cevap kullanılamıyor
+
+
+class ModelCallError(UpstreamError):
+    """Zincirdeki tek bir model denemesi başarısız oldu; sağlayıcı adaptörü fırlatır, zincir yakalar."""
+
+    def __init__(self, reason: FailureReason, log_detail: str = "") -> None:
+        super().__init__(log_detail)
+        self.reason = reason
 
 
 class VectorStoreError(UpstreamError):
