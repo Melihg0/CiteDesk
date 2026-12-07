@@ -176,7 +176,10 @@ def request_cloudflare_embeddings(texts: list[str], model_name: str) -> list[lis
         logger.warning(f"Cloudflare kapasitesi dolu, {settings.CLOUDFLARE_RETRY_WAIT_SECONDS} sn sonra tekrar denenecek.")
         time.sleep(settings.CLOUDFLARE_RETRY_WAIT_SECONDS)
 
-    vectors: list[list[float]] = response.json()["result"]["data"]
+    try:
+        vectors: list[list[float]] = response.json()["result"]["data"]
+    except (ValueError, KeyError, TypeError) as error:
+        raise UpstreamError(f"Cloudflare: beklenmeyen cevap gövdesi ({type(error).__name__})") from error
     if len(vectors) != len(texts):
         raise ValueError(f"{model_name} modeli {len(texts)} metin için {len(vectors)} vektör döndürdü.")
     return vectors

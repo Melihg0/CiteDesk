@@ -65,6 +65,7 @@ def _open_pdf(pdf_path: str) -> Iterator[pymupdf.Document]:
         # İmza kontrolü olmadan PyMuPDF HTML ve metin dosyalarını da belge olarak açar
         if PDF_SIGNATURE not in file.read(settings.PDF_SIGNATURE_WINDOW_BYTES):
             raise InvalidInputError("pdf_invalid")
+    failure: str | None = None
     try:
         with pymupdf.open(pdf_path, filetype="pdf") as doc:
             if not doc.is_pdf:
@@ -75,8 +76,11 @@ def _open_pdf(pdf_path: str) -> Iterator[pymupdf.Document]:
     except AppError:
         raise
     except Exception as error:  # güvenilmeyen dosya: MuPDF farklı türlerde hata fırlatabilir
-        logger.warning(f"PDF okunamadı ({os.path.basename(pdf_path)}): {type(error).__name__}")
-        raise InvalidInputError("pdf_unreadable") from error
+        failure = type(error).__name__
+    # except bloğunun dışında fırlatılır: ayrıştırıcı hatası yaşadıkça dosya Windows'ta açık kalır ve silinemez
+    if failure:
+        logger.warning(f"PDF okunamadı ({os.path.basename(pdf_path)}): {failure}")
+        raise InvalidInputError("pdf_unreadable")
 
 
 def get_pdf_page_count(pdf_path: str) -> int:
@@ -88,11 +92,18 @@ def get_pdf_page_count(pdf_path: str) -> int:
 
 
 def extract_pages_from_pdf(pdf_path: str) -> list[dict]:
-    """PDF'i açar ve metni olan her sayfayı {"page_number", "text"} olarak döndürür."""
+    """
+    PDF'i açar ve metni olan her sayfayı {"page_number", "text"} olarak döndürür. Toplam metin
+    MAX_PDF_TEXT_CHARS'ı aşarsa okuma durur ve InvalidInputError fırlatılır.
+    """
     extracted_pages: list[dict] = []
+    total_chars: int = 0
     with _open_pdf(pdf_path) as doc:
         for page_index, page in enumerate(doc):
             text: str = page.get_text("text")
+            total_chars += len(text)
+            if total_chars > settings.MAX_PDF_TEXT_CHARS:
+                raise InvalidInputError("pdf_too_much_text", limit=settings.MAX_PDF_TEXT_CHARS)
             if text.strip():
                 extracted_pages.append({
                     "page_number": page_index + 1,

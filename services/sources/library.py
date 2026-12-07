@@ -90,7 +90,7 @@ def fail_interrupted_documents() -> list[str]:
     """
     doc_ids: list[str] = fail_stale_processing_documents(get_message("processing_interrupted"))
     for doc_id in doc_ids:
-        remove_pdf(doc_id)
+        discard_failed_document(doc_id, None)   # silinemeyen dosya açılışı durdurmasın
     return doc_ids
 
 

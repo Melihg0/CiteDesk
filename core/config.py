@@ -86,6 +86,12 @@ class Settings:
     STATIC_DIR: str = "static"  # Arayüz dosyaları (index.html, style.css, app.js); main.py /static'e bağlar
     MAX_PDF_PAGES: int = 100  # PDF başına en fazla sayfa; embedding'den önce kontrol edilir
     MAX_UPLOAD_BYTES: int = 20 * 1024 * 1024  # Yüklenen dosya üst sınırı (20 MB); aşan dosya 413 alır
+    # İstek gövdesi okunurken sayılır; aşınca okuma durur (sunucu belleği ~1 GB, Cloudflare 100 MB'a izin verir)
+    UPLOAD_BODY_OVERHEAD_BYTES: int = 64 * 1024  # Yükleme isteğinde dosyaya ek form başlıkları payı
+    MAX_REQUEST_BODY_BYTES: int = 64 * 1024      # Yükleme dışındaki isteklerin gövde sınırı
+    # PDF'ten çıkan toplam metin sınırı: 100 sayfalık yoğun bir belgenin yaklaşık iki katı. Sayfa sınırına uyan
+    # ama aşırı metinli bir dosya bellek ve paylaşılan embedding kotasını tüketmesin
+    MAX_PDF_TEXT_CHARS: int = 1_000_000
     UPLOAD_COPY_BLOCK_BYTES: int = 1024 * 1024  # Dosya diske bu boyuttaki bloklarla kopyalanır
     PDF_SIGNATURE_WINDOW_BYTES: int = 1024  # "%PDF-" imzası dosyanın bu kadarlık başında aranır
     TITLE_MAX_CHARS: int = 200  # Belge başlığı (dosya adı) üst sınırı; modellere de bu başlık gider

@@ -106,6 +106,14 @@ MESSAGES: dict[str, dict[str, str]] = {
         "tr": "Dosya en fazla {limit} MB olabilir.",
         "en": "The file can be at most {limit} MB.",
     },
+    "pdf_too_much_text": {
+        "tr": "PDF'teki metin çok uzun (en fazla {limit} karakter); belgeyi bölüp yükleyin.",
+        "en": "The PDF contains too much text (at most {limit} characters); split the document.",
+    },
+    "request_too_large": {
+        "tr": "İstek çok büyük.",
+        "en": "The request is too large.",
+    },
     "document_processing": {
         "tr": "Belge hâlâ işleniyor; işlem bitince silebilirsiniz.",
         "en": "The document is still being processed; you can delete it when it is done.",

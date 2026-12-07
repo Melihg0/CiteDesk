@@ -69,6 +69,19 @@ def _create_completion(**request: object) -> object:
         return client.chat.completions.create(**request)
 
 
+def _describe_groq_error(error: Exception) -> str:
+    """
+    Groq hatasının log metni: hata türü, HTTP durumu, sağlayıcının hata kodu ve mesajı. Cevap gövdesinin
+    geri kalanı yazılmaz; yarım model çıktısı (failed_generation) belge metni içerebilir.
+    """
+    body: object = getattr(error, "body", None)
+    detail: object = body.get("error") if isinstance(body, dict) else None
+    status: object = getattr(error, "status_code", "-")
+    if not isinstance(detail, dict):
+        return f"Groq: {type(error).__name__} (HTTP {status})"
+    return f"Groq: {type(error).__name__} (HTTP {status}, {detail.get('code')}): {detail.get('message')}"
+
+
 @retry(
     retry=retry_if_exception_type(LLMInvalidOutputError),
     stop=stop_after_attempt(settings.LLM_SCHEMA_RETRY_ATTEMPTS),
@@ -106,9 +119,9 @@ def call_groq(
             },
         )
     except groq.RateLimitError as error:
-        raise ServiceBusyError(f"Groq: {error!r}") from error
+        raise ServiceBusyError(_describe_groq_error(error)) from error
     except (groq.APIError, httpx.HTTPError) as error:
-        raise UpstreamError(f"Groq: {error!r}") from error
+        raise UpstreamError(_describe_groq_error(error)) from error
 
     logger.info(
         f"Groq [{model}] token: giriş={response.usage.prompt_tokens}, "
@@ -124,4 +137,6 @@ def call_groq(
     try:
         return response_model.model_validate_json(choice.message.content)
     except ValidationError as error:
-        raise LLMInvalidOutputError(f"Groq: {error!r}") from error
+        # Model çıktısı belge metni içerebilir: log'a yalnızca hata türleri ve alan adları yazılır
+        problems = [(item["type"], item["loc"]) for item in error.errors(include_input=False, include_url=False)]
+        raise LLMInvalidOutputError(f"Groq: cevap şemaya uymuyor {problems}") from None

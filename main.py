@@ -22,6 +22,7 @@ from core.errors import (
 from core.messages import get_message
 from db.connection import init_sqlite
 from db.qdrant_db import init_qdrant
+from routers.body_limit import BodyTooLargeError, RequestBodyLimit
 from routers.chat_router import router as chat_router
 from routers.document_router import router as document_router
 from routers.session_router import attach_session
@@ -74,6 +75,9 @@ app = FastAPI(
     redoc_url="/redoc" if settings.API_DOCS_ENABLED else None,
     openapi_url="/openapi.json" if settings.API_DOCS_ENABLED else None,
 )
+# Son eklenen en dışta çalışır. Gövde sınırı oturum ara katmanının içinde kalmalı: dışında kalırsa onun görev
+# grubu hatayı sarar ve FastAPI 413 yerine 400 döndürür
+app.add_middleware(RequestBodyLimit)
 app.middleware("http")(attach_session)
 
 
@@ -87,6 +91,12 @@ def handle_app_error(request: Request, error: AppError) -> JSONResponse:
         status_code=status_code,
         content={"detail": get_message(error.message_key, **error.params), "code": error.message_key},
     )
+
+
+@app.exception_handler(BodyTooLargeError)
+def handle_body_too_large(request: Request, error: BodyTooLargeError) -> JSONResponse:
+    """Sınırı aşan istek gövdesinin hatasını diğer uygulama hatalarıyla aynı biçimde döndürür."""
+    return handle_app_error(request, error.app_error)
 
 
 app.include_router(document_router)
