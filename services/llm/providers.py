@@ -145,7 +145,7 @@ def _request_gemini(
             contents="\n\n".join(m["content"] for m in messages if m["role"] != "system"),
             config=types.GenerateContentConfig(
                 system_instruction="\n\n".join(m["content"] for m in messages if m["role"] == "system") or None,
-                max_output_tokens=max_completion_tokens,
+                max_output_tokens=max_completion_tokens + settings.LLM_GEMINI_THINKING_ALLOWANCE_TOKENS,
                 response_mime_type="application/json",
                 response_json_schema=response_model.model_json_schema(),
                 thinking_config=types.ThinkingConfig(thinking_level=thinking),

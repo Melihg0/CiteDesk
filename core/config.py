@@ -116,6 +116,9 @@ class Settings:
     # Model arada hiç cevap vermeden art arda bu kadar yoğunluk hatası verirse günlük hakkı bitmiş sayılır
     LLM_OVERLOAD_STREAK_LIMIT: int = 3
     LLM_TOKEN_ESTIMATE_MARGIN: float = 1.1     # tiktoken (o200k) sayımına eklenen pay
+    # Gemini'de düşünme tokenları cevap sınırının içinden düşer (gemini-3.1-flash-lite "low" ile ~1.600 harcadı);
+    # görevin cevap sınırına bu pay eklenir. Groq'a giden istekler ve bütçeleri değişmez
+    LLM_GEMINI_THINKING_ALLOWANCE_TOKENS: int = 2000
     # Database and file paths
     SQLITE_DB_PATH: str = os.path.join("db", "citedesk.db")
     UPLOAD_DIR: str = "uploads"
