@@ -1,5 +1,6 @@
 """Yüklenmiş belgeler üzerindeki işlemler: listeleme, durum, PDF dosyası, silme ve yarım kalan işler."""
 import os
+from contextlib import suppress
 
 from core.config import settings
 from core.errors import ConflictError, NotFoundError
@@ -57,9 +58,8 @@ def remove_document(document: dict) -> None:
     sonrakiler çalışmaz; kayıt durduğu için silme yeniden denenebilir.
     """
     delete_document_points(document["doc_id"], document["qdrant_collection"])
-    pdf_path: str = get_pdf_path(document["doc_id"], document["title"])
-    if os.path.isfile(pdf_path):
-        os.remove(pdf_path)
+    with suppress(FileNotFoundError):   # başarısız belgede dosya zaten silinmiştir
+        os.remove(get_pdf_path(document["doc_id"], document["title"]))
     delete_document_record(document["doc_id"])
 
 

@@ -211,6 +211,32 @@ svg.lucide { width: 18px; height: 18px; stroke-width: 1.9; flex-shrink: 0; }
 .doc-open:hover { background: var(--accent-soft); color: var(--accent); }
 .doc-empty { font-size: 13px; color: var(--muted); padding: 10px 6px; }
 
+/* Silme düğmeleri: satırın üstüne gelince görünür; dokunmatik ekranda hep görünür */
+.chat-item:hover .doc-open { opacity: 1; }
+.doc-open:focus-visible { opacity: 1; }
+.chat-item .doc-open svg.lucide, .chat-item.active .doc-open svg.lucide { margin-top: 0; color: inherit; }
+.row-delete:hover { background: var(--red-soft); color: var(--red); }
+@media (hover: none) { .doc-open { opacity: 1; } }
+
+/* Kalan haklar */
+.quota { font-size: 12px; color: var(--muted); padding: 10px 6px 0; border-top: 1px solid var(--line); }
+.quota[hidden] { display: none; }
+.quota-head { font-weight: 600; color: var(--ink-2); margin-bottom: 2px; }
+.quota-row { display: flex; align-items: baseline; gap: 6px; }
+.quota-row b { color: var(--ink); font-weight: 600; }
+.quota-row small { margin-left: auto; }
+.quota-row.empty-quota b { color: var(--red); }
+
+/* Silinmiş belge */
+.chip.gone { border-style: dashed; color: var(--muted); }
+.chip.gone svg.lucide { color: var(--muted); }
+.ev-gone { display: none; align-items: center; gap: 4px; font-weight: 600; color: var(--muted); }
+.ev-gone svg.lucide { width: 13px; height: 13px; }
+.ev-card.gone .ev-gone { display: inline-flex; }
+.ev-card.gone .ev-page { display: none; }
+.ev-card.gone { border-left-color: var(--line-2); cursor: default; }
+.ev-chip.gone { opacity: .5; text-decoration: line-through; }
+
 .sidebar-foot {
   display: flex; gap: 8px; align-items: flex-start;
   font-size: 12px; color: var(--muted);
@@ -423,6 +449,7 @@ textarea::placeholder { color: #A3A7AD; }
   display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden;
   background: var(--surface); border-left: 1px solid var(--line);
 }
+.app:not(.viewer-open) .viewer { border-left: 0; }  /* sıfır genişlikli sütunda kenarlık sayfayı taşırır */
 .app.viewer-open .viewer { animation: slide-in .3s cubic-bezier(.2, .8, .2, 1) both; }
 .viewer-body iframe { animation: fade .25s ease both; }
 .viewer-head { display: flex; align-items: center; gap: 10px; padding: 12px 14px; border-bottom: 1px solid var(--line); min-height: 60px; }

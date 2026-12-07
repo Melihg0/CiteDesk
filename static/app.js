@@ -1,4 +1,4 @@
-// CiteDesk arayüzü: belge listesi, yükleme + durum sorgulama, sohbet, kanıt kartları ve PDF paneli.
+// CiteDesk arayüzü: belge listesi, yükleme + durum sorgulama, sohbet, silme, kalan haklar, kanıt kartları ve PDF paneli.
 // Backend ile yalnızca göreli /api/... adresleri üzerinden konuşur.
 
 const MAX_DOCS = 5;            // backend CHAT_MAX_DOCUMENTS
@@ -18,6 +18,8 @@ const FOLLOW_UPS = [
 
 const state = {
   documents: [],          // GET /api/documents (ready + processing gösterilir)
+  documentsLoaded: false, // liste bir kez geldiyse listede olmayan belge silinmiş demektir
+  chatDocIds: [],         // açık sohbetin belgeleri; silinenler üstte "Belge silinmiş" görünür
   chats: [],              // GET /api/chat (geçmiş sohbetler, en yeni üstte)
   lastQuotes: null,       // bir önceki cevabın alıntıları (Set); aynı kanıt tekrar gelirse kartlar yerine küçük işaret
   statusById: {},         // önceki durumlar: hazır / hata geçişini yakalamak için
@@ -41,7 +43,7 @@ const els = {
   viewerTitle: $("viewerTitle"), viewerPage: $("viewerPage"), viewerBody: $("viewerBody"),
   viewerExternal: $("viewerExternal"), viewerClose: $("viewerClose"), toasts: $("toasts"),
   collapseBtn: $("collapseBtn"), railExpand: $("railExpand"), railNewChat: $("railNewChat"),
-  railUpload: $("railUpload"), railCount: $("railCount"),
+  railUpload: $("railUpload"), railCount: $("railCount"), quota: $("quota"),
 };
 
 // ---------- Yardımcılar ----------
@@ -130,9 +132,31 @@ async function api(path, options = {}) {
         ? "Sunucu zamanında cevap veremedi, lütfen tekrar deneyin."
         : `Beklenmeyen bir hata oluştu (HTTP ${response.status}).`;
     }
-    throw Object.assign(new Error(detail), { status: response.status });
+    throw Object.assign(new Error(detail), { status: response.status, code: data && data.code });
   }
   return data;
+}
+
+// ---------- Oturum ----------
+function waitLabel(seconds) {
+  return seconds >= 3600 ? `${Math.ceil(seconds / 3600)} sa` : `${Math.max(1, Math.ceil(seconds / 60))} dk`;
+}
+
+// Kalan hakları kenarda gösterir; ilk çağrı oturum cookie'sini de oluşturur
+async function loadSession() {
+  let session;
+  try {
+    session = await api("/api/session");
+  } catch {
+    return;   // gösterge gelmezse uygulama yine çalışır
+  }
+  els.quota.hidden = !session.limits_enabled;
+  els.quota.innerHTML = `<div class="quota-head">Kalan hak · ${session.window_hours} saatte</div>` +
+    [["Belge yükleme", session.uploads], ["Soru", session.questions]].map(([label, quota]) => `
+      <div class="quota-row${quota.remaining ? "" : " empty-quota"}">
+        <span>${label}</span><b>${quota.remaining}/${quota.limit}</b>
+        <small>${quota.reset_in_seconds ? `${waitLabel(quota.reset_in_seconds)} sonra +1` : ""}</small>
+      </div>`).join("");
 }
 
 // ---------- Belgeler ----------
@@ -160,12 +184,41 @@ async function loadDocuments({ notify = true } = {}) {
   }
 
   state.documents = docs.filter((d) => d.status === "ready" || d.status === "processing");
+  state.documentsLoaded = true;
   // Artık listede olmayan ya da hazır olmayan belgeleri seçimden çıkar
   for (const id of [...state.selected]) {
     if (!state.documents.some((d) => d.doc_id === id && d.status === "ready")) state.selected.delete(id);
   }
   renderDocuments();
+  markDeletedEvidence();
   schedulePolling();
+}
+
+function documentExists(docId) {
+  return !state.documentsLoaded || state.documents.some((d) => d.doc_id === docId);
+}
+
+// Silinen belgenin kanıt kartları ve sayfa işaretleri PDF açmaz, silindiğini gösterir
+function markDeletedEvidence() {
+  els.thread.querySelectorAll("[data-doc-id]").forEach((node) =>
+    node.classList.toggle("gone", !documentExists(node.dataset.docId)));
+}
+
+async function deleteDocument(doc) {
+  if (!window.confirm(`"${doc.title}" silinsin mi? Belge ve dosyası kalıcı olarak silinir; sohbetleriniz kalır.`)) return;
+  try {
+    await api(`/api/documents/${encodeURIComponent(doc.doc_id)}`, { method: "DELETE" });
+  } catch (error) {
+    if (error.status !== 404) {   // 404: başka sekmede silinmiş, liste yenilenir
+      toast("error", "Belge silinemedi", error.message);
+      return;
+    }
+  }
+  state.selected.delete(doc.doc_id);
+  delete state.statusById[doc.doc_id];
+  if (state.viewer.docId === doc.doc_id) closeViewer();
+  toast("success", "Belge silindi", doc.title);
+  await loadDocuments();
 }
 
 function schedulePolling() {
@@ -196,12 +249,17 @@ function renderDocuments() {
         <div class="doc-title" title="${escapeHtml(doc.title)}">${escapeHtml(doc.title)}</div>
         <div class="doc-sub">${escapeHtml(sub)}</div>
       </div>
-      ${processing ? "" : `<button class="doc-open" type="button" title="PDF'i aç"><i data-lucide="eye"></i></button>`}`;
+      ${processing ? "" : `<button class="doc-open" type="button" title="PDF'i aç"><i data-lucide="eye"></i></button>
+      <button class="doc-open row-delete" type="button" title="Belgeyi sil"><i data-lucide="trash-2"></i></button>`}`;
     if (!processing) {
       li.addEventListener("click", () => toggleDocument(doc.doc_id));
       li.querySelector(".doc-open").addEventListener("click", (event) => {
         event.stopPropagation();
         openViewer(doc.doc_id, doc.title, 1);
+      });
+      li.querySelector(".row-delete").addEventListener("click", (event) => {
+        event.stopPropagation();
+        deleteDocument(doc);
       });
     }
     els.docList.appendChild(li);
@@ -232,9 +290,11 @@ function renderSelection() {
   els.selCount.textContent = `${docs.length}/${MAX_DOCS}`;
   els.railCount.textContent = docs.length;
   els.railCount.dataset.tip = docs.length ? docs.map((d) => d.title).join(", ") : "Seçili belge yok";
-  els.chips.innerHTML = docs.length
+  const deleted = state.chatDocIds.filter((id) => !documentExists(id)).length;
+  const deletedChips = `<span class="chip gone"><i data-lucide="file-x"></i><span>Belge silinmiş</span></span>`.repeat(deleted);
+  els.chips.innerHTML = deletedChips + (docs.length
     ? docs.map((d) => `<span class="chip"><i data-lucide="file-text"></i><span>${escapeHtml(d.title)}</span></span>`).join("")
-    : `<span class="chips-empty">Soru sormak için soldan en az bir belge seçin</span>`;
+    : `<span class="chips-empty">${deleted ? "Devam etmek" : "Soru sormak"} için soldan en az bir belge seçin</span>`);
   els.input.placeholder = docs.length
     ? (docs.length === 1 ? "Belgeye bir soru sorun…" : `${docs.length} belgeye birlikte soru sorun…`)
     : "Önce soldan bir belge seçin";
@@ -262,6 +322,7 @@ async function uploadFile(file) {
   } catch (error) {
     toast("error", "Yükleme başarısız", error.message);
   } finally {
+    loadSession();
     els.dropzone.classList.remove("busy");
     els.dropzone.querySelector(".dz-title").textContent = "PDF yükle";
     els.fileInput.value = "";
@@ -344,6 +405,7 @@ function buildCompactEvidence(evidence) {
     seen.add(key);
     const chip = el("button", "ev-chip", `<i data-lucide="arrow-up-right"></i>${escapeHtml(locationLabel(item))}`);
     chip.type = "button";
+    chip.dataset.docId = item.doc_id;
     chip.title = `${item.source_title}: “${item.quote}”`;
     chip.addEventListener("click", () => openViewer(item.doc_id, item.source_title, item.location));
     row.appendChild(chip);
@@ -381,6 +443,7 @@ function buildAnswer(response, showActions = true, previousQuotes = null) {
     response.evidence.forEach((item, index) => {
       const card = el("button", "ev-card");
       card.type = "button";
+      card.dataset.docId = item.doc_id;
       card.title = "PDF'te bu sayfayı aç";
       card.innerHTML = `
         <span class="ev-num">${index + 1}</span>
@@ -388,6 +451,7 @@ function buildAnswer(response, showActions = true, previousQuotes = null) {
         <div class="ev-foot">
           <span class="ev-source"><i data-lucide="file-text"></i><span>${escapeHtml(item.source_title)}</span></span>
           <span class="ev-page"><i data-lucide="arrow-up-right"></i>${escapeHtml(locationLabel(item))}</span>
+          <span class="ev-gone"><i data-lucide="file-x"></i>Belge silinmiş</span>
           <span class="ev-verified"><i data-lucide="check"></i>Doğrulandı</span>
         </div>`;
       card.addEventListener("click", () => {
@@ -458,16 +522,24 @@ async function sendMessage(rawText) {
       body: JSON.stringify({ doc_ids: docIds, message: text, chat_id: state.chatId }),
     });
     state.chatId = response.chat_id;
+    state.chatDocIds = docIds;
+    renderSelection();
     // Hızlı devam düğmeleri yalnızca son cevapta kalsın
     els.thread.querySelectorAll(".actions").forEach((node) => node.remove());
     thinking.row.querySelector(".bubble").replaceWith(buildAnswer(response, true, state.lastQuotes));
+    markDeletedEvidence();
     state.lastQuotes = quoteSet(response.evidence);
     loadChats();
   } catch (error) {
-    if (error.status === 404 && state.chatId) state.chatId = null;   // sohbet bulunamadıysa yenisini aç
+    if (error.code === "chat_not_found") {   // sohbet silinmiş: sonraki soru yeni sohbet açar
+      state.chatId = null;
+      state.chatDocIds = [];
+      loadChats();
+    }
     thinking.row.querySelector(".bubble").replaceWith(buildError(error.message));
-    if (error.status === 409) loadDocuments();
+    if (error.code === "sources_not_found" || error.status === 409) loadDocuments();
   } finally {
+    loadSession();
     thinking.stop();
     state.sending = false;
     updateSendButton();
@@ -479,8 +551,10 @@ async function sendMessage(rawText) {
 
 function newChat() {
   state.chatId = null;
+  state.chatDocIds = [];
   state.lastQuotes = null;
   state.hasMessages = false;
+  renderSelection();
   renderEmptyState();
   renderChats();
   closeViewer();
@@ -528,11 +602,34 @@ function renderChats() {
       <div class="chat-meta">
         <div class="chat-title">${escapeHtml(chat.title || "Adsız sohbet")}</div>
         <div class="chat-sub">${escapeHtml(timeAgo(chat.updated_at))} · ${questions} soru · ${chat.doc_ids.length} belge</div>
-      </div>`;
+      </div>
+      <button class="doc-open row-delete" type="button" title="Sohbeti sil"><i data-lucide="trash-2"></i></button>`;
     li.addEventListener("click", () => openChat(chat.chat_id));
+    li.querySelector(".row-delete").addEventListener("click", (event) => {
+      event.stopPropagation();
+      deleteChat(chat);
+    });
     els.chatList.appendChild(li);
   }
   icons();
+}
+
+async function deleteChat(chat) {
+  if (state.sending && chat.chat_id === state.chatId) {
+    toast("info", "Cevap beklenirken bu sohbet silinemez");
+    return;
+  }
+  if (!window.confirm(`"${(chat.title || "Adsız sohbet").slice(0, 80)}" sohbeti silinsin mi?`)) return;
+  try {
+    await api(`/api/chat/${encodeURIComponent(chat.chat_id)}`, { method: "DELETE" });
+  } catch (error) {
+    if (error.status !== 404) {
+      toast("error", "Sohbet silinemedi", error.message);
+      return;
+    }
+  }
+  if (chat.chat_id === state.chatId) newChat();
+  await loadChats();
 }
 
 // Eski sohbeti açar: mesajları aynı kartlarla yeniden çizer, sohbetin belgelerini seçer; yeni soru aynı chat_id ile devam eder
@@ -548,11 +645,9 @@ async function openChat(chatId) {
 
   const readyIds = new Set(state.documents.filter((d) => d.status === "ready").map((d) => d.doc_id));
   const available = history.doc_ids.filter((id) => readyIds.has(id));
-  if (available.length < history.doc_ids.length) {
-    toast("info", "Bazı belgeler artık listede yok", "Sohbet kalan belgelerle devam eder.");
-  }
   state.selected = new Set(available.slice(0, MAX_DOCS));
   state.chatId = chatId;
+  state.chatDocIds = history.doc_ids;
   state.hasMessages = false;
   closeViewer();
   renderDocuments();
@@ -577,6 +672,7 @@ async function openChat(chatId) {
     els.thread.appendChild(row);
   });
   state.lastQuotes = previousQuotes;
+  markDeletedEvidence();
 
   renderChats();
   icons();
@@ -617,6 +713,10 @@ function toggleSidebar() {
 // ---------- PDF paneli ----------
 // iframe her açılışta yeniden kurulur: aynı belgede yalnızca #page değişince tarayıcı sayfayı değiştirmeyebilir
 function openViewer(docId, title, page) {
+  if (!documentExists(docId)) {
+    toast("info", "Bu belge silinmiş", title);
+    return;
+  }
   const url = `/api/documents/${encodeURIComponent(docId)}/pdf`;
   const frame = document.createElement("iframe");
   frame.title = title;
@@ -686,6 +786,9 @@ document.addEventListener("keydown", (event) => {
 // ---------- Başlangıç ----------
 applySidebar();
 renderEmptyState();
-loadDocuments({ notify: false });
-loadChats();
+// Önce oturum: cookie'siz paralel istekler ayrı ayrı oturum açar
+loadSession().then(() => {
+  loadDocuments({ notify: false });
+  loadChats();
+});
 autoGrow();
