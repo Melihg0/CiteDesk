@@ -72,7 +72,7 @@ def update_initial_summary(doc_id: str, summary: str, language: str) -> None:
 
 
 def mark_document_failed(doc_id: str, error_message: str) -> None:
-    """Belgenin durumunu 'failed' yapar ve kullanıcıya gösterilecek hata mesajını yazar."""
+    """Belgenin durumunu 'failed' yapar ve hata mesajını (core.messages.encode_message biçiminde) yazar."""
     with get_db_connection() as conn:
         conn.execute(
             "UPDATE documents SET status = ?, error_message = ? WHERE doc_id = ?",

@@ -1,9 +1,12 @@
 """
 Kullanıcıya görünen sabit metinler, Türkçe ve İngilizce. Kod metni değil anahtarı taşır.
 Süslü parantezli yer tutucular get_message'a verilen parametrelerle doldurulur.
+Arayüzün kendi metinleri static/i18n.js içindedir; burada yalnızca sunucunun döndürdükleri durur.
 """
+import json
 
 DEFAULT_LANGUAGE: str = "tr"
+LANGUAGES: tuple[str, ...] = ("tr", "en")
 
 MESSAGES: dict[str, dict[str, str]] = {
     # Genel
@@ -145,3 +148,22 @@ MESSAGES: dict[str, dict[str, str]] = {
 def get_message(key: str, language: str = DEFAULT_LANGUAGE, **params: object) -> str:
     """Anahtarın verilen dildeki metnini, yer tutucuları params ile doldurulmuş olarak döndürür."""
     return MESSAGES[key][language].format(**params)
+
+
+def normalize_language(value: str | None) -> str:
+    """İstemcinin bildirdiği dili desteklenen bir dile indirir; boş ya da bilinmeyen değerde varsayılan."""
+    return value if value in LANGUAGES else DEFAULT_LANGUAGE
+
+
+def encode_message(key: str, **params: object) -> str:
+    """
+    Sonradan okunacak bir metni (belgenin hata mesajı) dilden bağımsız saklama biçimine çevirir:
+    anahtar ve parametreler. decode_message okurken istenen dile çevirir.
+    """
+    return json.dumps({"key": key, "params": params})
+
+
+def decode_message(stored: str, language: str) -> str:
+    """encode_message ile saklanan metni verilen dilde döndürür."""
+    data: dict = json.loads(stored)
+    return get_message(data["key"], language, **data["params"])

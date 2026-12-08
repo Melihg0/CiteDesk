@@ -11,6 +11,9 @@ class Settings:
     SESSION_COOKIE_SECURE: bool = not IS_DEVELOPMENT  # canlıda cookie yalnızca HTTPS ile gider
     CLEANUP_ENABLED: bool = not IS_DEVELOPMENT        # süresi dolan oturumların verisini silme
 
+    # Arayüzün yazdığı dil cookie'si ("tr" / "en"); yoksa Türkçe. Cevabın dilini etkilemez
+    UI_LANGUAGE_COOKIE_NAME: str = "ui_lang"
+
     # Anonim oturum
     SESSION_COOKIE_NAME: str = "session_id"
     SESSION_TTL_SECONDS: int = 24 * 60 * 60        # son etkinlikten bu kadar sonra oturum ve verisi silinir

@@ -5,7 +5,7 @@ import threading
 
 from core.config import settings
 from core.errors import ConflictError, NotFoundError
-from core.messages import get_message
+from core.messages import decode_message, encode_message
 from db.documents import (
     delete_document_record,
     fail_stale_processing_documents,
@@ -19,9 +19,21 @@ from services.vector.qdrant import delete_document_points
 logger = logging.getLogger(__name__)
 
 
-def list_all_documents(session_id: str) -> list[dict]:
-    """Oturumun belgelerini durumlarıyla, en yeni üstte döndürür."""
-    return list_documents(session_id)
+def list_all_documents(session_id: str, language: str) -> list[dict]:
+    """Oturumun belgelerini durumlarıyla, en yeni üstte döndürür; hata mesajları language dilindedir."""
+    return [_with_error_text(document, language) for document in list_documents(session_id)]
+
+
+def get_document_status(doc_id: str, session_id: str, language: str) -> dict:
+    """get_document'in kullanıcıya dönen hali: hata mesajı language dilinde."""
+    return _with_error_text(get_document(doc_id, session_id), language)
+
+
+def _with_error_text(document: dict, language: str) -> dict:
+    """Kayıttaki hata mesajını (anahtar ve parametreler) okunacak metne çevirir."""
+    if not document["error_message"]:
+        return document
+    return {**document, "error_message": decode_message(document["error_message"], language)}
 
 
 def get_document(doc_id: str, session_id: str) -> dict:
@@ -88,7 +100,7 @@ def fail_interrupted_documents() -> list[str]:
     Sunucu açılışında çağrılır: önceki kapanışta yarım kalan ('processing') belgeleri 'failed' yapar,
     dosyalarını siler ve kimliklerini döndürür. Noktaları start_discarding_points siler.
     """
-    doc_ids: list[str] = fail_stale_processing_documents(get_message("processing_interrupted"))
+    doc_ids: list[str] = fail_stale_processing_documents(encode_message("processing_interrupted"))
     for doc_id in doc_ids:
         discard_failed_document(doc_id, None)   # silinemeyen dosya açılışı durdurmasın
     return doc_ids

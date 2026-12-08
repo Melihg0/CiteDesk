@@ -9,7 +9,6 @@ from agents.prompts import format_contextual_question, format_conversation_summa
 from core.config import settings
 from core.deadline import elapsed_seconds
 from core.errors import ConflictError, ExternalServiceError, InvalidInputError, NotFoundError
-from core.messages import get_message
 from db.chats import get_chat, get_chat_summary, get_unsummarized_messages, save_chat_exchange
 from db.documents import get_documents_by_ids
 from models.schemas import ChatRequest, ChatResponse, ModelAnswer, QuestionRoute
@@ -17,7 +16,7 @@ from services.chat.conversation_summary import schedule_summary
 from services.chat.document_summary import build_overview_response
 from services.chat.prompt_builder import fit_chat_prompt
 from services.chat.question_rewrite import build_search_text, get_previous_chunks, route_question
-from services.chat.quote_check import build_chat_response, check_quotes
+from services.chat.quote_check import add_not_found_text, build_chat_response, check_quotes
 from services.llm.chain import call_llm
 from services.vector.retrieval import retrieve_relevant_chunks
 
@@ -51,12 +50,13 @@ def validate_chat_request(request: ChatRequest, session_id: str) -> list[dict]:
     return documents
 
 
-def answer_chat(request: ChatRequest, session_id: str, documents: list[dict]) -> ChatResponse:
+def answer_chat(request: ChatRequest, session_id: str, documents: list[dict], ui_language: str) -> ChatResponse:
     """
     Kontrolleri geçmiş isteği cevaplar. Önce küçük model mesajın türünü belirler; "document_overview"
     ise belgelerin hazır ön özeti gösterilir, değilse chunk'lardan cevap üretilir. Cevap modeline hafıza olarak
     eski konuşmanın özeti ve özetlenmemiş son mesajlar gider; soru çözümleme yalnızca son mesajları görür.
     Cevap hazır olunca soru-cevap kaydedilir (hata olursa hiçbir şey kaydedilmez) ve özet arka plana verilir.
+    ui_language yalnızca sabit "bulunamadı" metninin dilidir; cevabın dili sorudan gelir.
     """
     chat_id: str = request.chat_id or str(uuid.uuid4())
     # Önce mesajlar, sonra özet okunur: arada arka plan özeti yazılırsa bilgi iki kez gider, kaybolmaz
@@ -95,6 +95,9 @@ def answer_chat(request: ChatRequest, session_id: str, documents: list[dict]) ->
         },
     )
     schedule_summary(chat_id, len(history) + 2)   # az önce kaydedilen soru ve cevap dahil
+    response.document_answer = add_not_found_text(
+        response.status, response.document_answer, response.explanation, ui_language
+    )
     return response
 
 
@@ -129,9 +132,7 @@ def _answer_from_chunks(
     if chunks:
         response, verified, model = generate_answer(chunks, documents, question, history, route.language, summary)
     else:
-        response = ChatResponse(
-            status="not_found", document_answer=get_message("answer_not_found"), explanation="", evidence=[]
-        )
+        response = ChatResponse(status="not_found", document_answer="", explanation="", evidence=[])
         verified = []
 
     # Devam sorusu önceki chunk'larla cevapsız kaldıysa belgede bir kez aranır; olmazsa ilk cevap korunur
@@ -175,4 +176,4 @@ def generate_answer(
         temperature=settings.RAG_CHAT_TEMPERATURE,
     )
     verified: list[dict] = check_quotes(model_answer.evidence, sent_chunks, documents)
-    return build_chat_response(model_answer, verified, get_message("answer_not_found")), verified, model
+    return build_chat_response(model_answer, verified), verified, model

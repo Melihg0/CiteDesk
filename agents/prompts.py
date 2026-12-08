@@ -1,5 +1,7 @@
 from core.config import settings
 
+# "Bulunamadı" cevabı kayıtta boş metindir; modellere boş satır yerine bu işaret gider
+_NOT_FOUND_MARKER: str = "(no answer to this was found in the documents)"
 # Kaynak konumunun modele yazılan adı; listede olmayan tür (pdf) sayfadır
 _LOCATION_NAMES: dict[str, str] = {"youtube": "second", "web": "section"}
 
@@ -8,6 +10,7 @@ def format_message_lines(messages: list[dict], max_chars: int) -> list[str]:
     """
     Sohbet mesajlarını (get_recent_messages çıktısı) "User: ..." / "Assistant: ..." satırlarına çevirir.
     Her satırın metni en fazla max_chars karakterdir; asistan mesajına varsa ek açıklaması da eklenir.
+    Metni ve açıklaması olmayan "not_found" cevabın satırına sabit İngilizce işaret yazılır.
     """
     lines: list[str] = []
     for message in messages:
@@ -17,6 +20,8 @@ def format_message_lines(messages: list[dict], max_chars: int) -> list[str]:
         if explanation:
             parts.append(f"Additional explanation: {explanation}")
         text: str = " | ".join(part for part in parts if part)
+        if not text and message["references"].get("status") == "not_found":
+            text = _NOT_FOUND_MARKER
         lines.append(f"{label}: {text[:max_chars]}")
     return lines
 

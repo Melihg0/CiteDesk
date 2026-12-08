@@ -2,9 +2,9 @@ from fastapi import APIRouter, Depends, File, UploadFile
 from fastapi.responses import FileResponse
 
 from models.schemas import DocumentStatusResponse
-from routers.session_router import get_client_ip, get_session_id
+from routers.session_router import get_client_ip, get_session_id, get_ui_language
 from services.session.limits import reserve_upload
-from services.sources.library import delete_document, get_document, get_pdf_file, list_all_documents
+from services.sources.library import delete_document, get_document_status, get_pdf_file, list_all_documents
 from services.sources.pipeline import upload_pdf
 
 router = APIRouter(prefix="/api/documents", tags=["Documents"])
@@ -22,9 +22,11 @@ def upload_pdf_endpoint(
 
 
 @router.get("", response_model=list[DocumentStatusResponse])
-def list_documents_endpoint(session_id: str = Depends(get_session_id)) -> list[dict]:
+def list_documents_endpoint(
+    session_id: str = Depends(get_session_id), language: str = Depends(get_ui_language)
+) -> list[dict]:
     """Oturumun belgelerini durumlarıyla, en yeni üstte döndürür. Arayüzün belge listesi bunu kullanır."""
-    return list_all_documents(session_id)
+    return list_all_documents(session_id, language)
 
 
 @router.get("/{doc_id}/pdf", response_class=FileResponse)
@@ -35,12 +37,14 @@ def get_document_pdf_endpoint(doc_id: str, session_id: str = Depends(get_session
 
 
 @router.get("/{doc_id}", response_model=DocumentStatusResponse)
-def get_document_status_endpoint(doc_id: str, session_id: str = Depends(get_session_id)) -> dict:
+def get_document_status_endpoint(
+    doc_id: str, session_id: str = Depends(get_session_id), language: str = Depends(get_ui_language)
+) -> dict:
     """
     Belgenin durumunu döndürür (processing / ready / failed, hata mesajı, sayfa ve chunk sayısı).
     Arayüz yüklemeden sonra bu uç noktayı belli aralıklarla sorar.
     """
-    return get_document(doc_id, session_id)
+    return get_document_status(doc_id, session_id, language)
 
 
 @router.delete("/{doc_id}", status_code=204)

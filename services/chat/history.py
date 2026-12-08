@@ -5,6 +5,7 @@ from core.config import settings
 from core.errors import NotFoundError
 from db.chats import delete_chat_record, get_chat, get_recent_messages, list_chats
 from models.schemas import ChatHistoryMessage, ChatHistoryResponse, ChatListItem
+from services.chat.quote_check import add_not_found_text
 
 
 def get_chat_list(session_id: str) -> list[ChatListItem]:
@@ -21,10 +22,11 @@ def get_chat_list(session_id: str) -> list[ChatListItem]:
     ]
 
 
-def get_chat_history(chat_id: str, session_id: str) -> ChatHistoryResponse:
+def get_chat_history(chat_id: str, session_id: str, language: str) -> ChatHistoryResponse:
     """
     Bir sohbetin kayıtlı mesajlarını, asistan cevaplarının durumu, açıklaması ve kanıtlarıyla döndürür.
-    Kanıtlardaki chunk metni şemada olmadığı için kullanıcıya gitmez. Sohbet yoksa ya da başka oturumunsa NotFoundError.
+    "Bulunamadı" kayıtlarına sabit metin language dilinde eklenir. Kanıtlardaki chunk metni şemada olmadığı için
+    kullanıcıya gitmez. Sohbet yoksa ya da başka oturumunsa NotFoundError.
     """
     chat: dict | None = get_chat(chat_id, session_id)
     if chat is None:
@@ -36,7 +38,10 @@ def get_chat_history(chat_id: str, session_id: str) -> ChatHistoryResponse:
         messages=[
             ChatHistoryMessage(
                 role=message["role"],
-                content=message["content"],
+                content=add_not_found_text(
+                    message["references"].get("status"), message["content"],
+                    message["references"].get("explanation", ""), language,
+                ),
                 status=message["references"].get("status"),
                 explanation=message["references"].get("explanation", ""),
                 evidence=message["references"].get("evidence", []),

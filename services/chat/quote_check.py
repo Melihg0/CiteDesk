@@ -72,25 +72,30 @@ def check_quotes(quotes: list[str], chunks: list[dict], documents: list[dict]) -
     return verified
 
 
-def build_chat_response(answer: ModelAnswer, verified: list[dict], not_found_text: str) -> ChatResponse:
+def build_chat_response(answer: ModelAnswer, verified: list[dict]) -> ChatResponse:
     """
-    Modelin cevabını ve check_quotes'un doğruladığı alıntıları kullanıcıya dönen ChatResponse'a
-    çevirir. Doğrulanan alıntı varsa "found"; yoksa "not_found". Alıntı yokken ek açıklama doluysa
-    belge cevabı boş bırakılır (tek gri kutu), boşsa not_found_text yazılır.
+    Modelin cevabını ve check_quotes'un doğruladığı alıntıları ChatResponse'a çevirir. Doğrulanan alıntı
+    varsa "found"; yoksa "not_found" ve belge cevabı boş. Sabit "bulunamadı" metnini add_not_found_text ekler.
     """
-    if verified:
-        status = "found"
-        document_answer = answer.document_answer
-    else:
-        status = "not_found"
-        document_answer = "" if answer.explanation else not_found_text
+    status: str = "found" if verified else "not_found"
 
     return ChatResponse(
         status=status,
-        document_answer=document_answer,
+        document_answer=answer.document_answer if verified else "",
         explanation=answer.explanation,
         evidence=[
             SourceQuote(**{field: item[field] for field in SourceQuote.model_fields})
             for item in verified
         ],
     )
+
+
+def add_not_found_text(status: str | None, content: str, explanation: str, language: str) -> str:
+    """
+    Kullanıcıya dönecek belge cevabı. "not_found" cevapta ne metin ne açıklama varsa language dilindeki
+    sabit "bulunamadı" metnini, diğer durumlarda content'i olduğu gibi döndürür. Sabit metin kayda
+    yazılmaz; cevap ve geçmiş dönerken eklenir.
+    """
+    if status == "not_found" and not content and not explanation:
+        return get_message("answer_not_found", language)
+    return content

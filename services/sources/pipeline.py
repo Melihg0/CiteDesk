@@ -17,7 +17,7 @@ from core.errors import (
     TooManyRequestsError,
     UpstreamError,
 )
-from core.messages import get_message
+from core.messages import encode_message
 from db.documents import count_documents_by_status, mark_document_failed, mark_document_ready, save_document_record
 from services.chat.document_summary import generate_initial_summary
 from services.embedding.service import generate_document_embeddings
@@ -143,23 +143,23 @@ def process_document_in_background(
     except Exception as error:
         logger.exception(f"Belge işlenemedi (doc_id={doc_id})")
         discard_failed_document(doc_id, written_collection)
-        mark_document_failed(doc_id, get_failure_message(error))
+        mark_document_failed(doc_id, encode_failure(error))
 
 
-def get_failure_message(error: Exception) -> str:
+def encode_failure(error: Exception) -> str:
     """
-    Arka planda oluşan hatayı belgeye yazılacak kullanıcı mesajına çevirir.
-    Ham hata metni kullanıcıya gitmez.
+    Arka planda oluşan hatayı belgeye yazılacak kullanıcı mesajının saklama biçimine çevirir; metin
+    belge okunurken arayüz dilinde üretilir. Ham hata metni kullanıcıya gitmez.
     """
     if isinstance(error, EmbeddingQuotaExhaustedError):
-        return get_message("embedding_quota_daily")
+        return encode_message("embedding_quota_daily")
     if isinstance(error, ServiceBusyError):
-        return get_message("service_busy")
+        return encode_message("service_busy")
     if isinstance(error, UpstreamError):
-        return get_message("processing_upstream_failed")
+        return encode_message("processing_upstream_failed")
     if isinstance(error, InvalidInputError):
-        return get_message(error.message_key, **error.params)
-    return get_message("processing_unexpected")
+        return encode_message(error.message_key, **error.params)
+    return encode_message("processing_unexpected")
 
 
 def shutdown_processing() -> None:

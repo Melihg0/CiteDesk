@@ -25,7 +25,7 @@ from db.qdrant_db import init_qdrant
 from routers.body_limit import BodyTooLargeError, RequestBodyLimit
 from routers.chat_router import router as chat_router
 from routers.document_router import router as document_router
-from routers.session_router import attach_session
+from routers.session_router import attach_session, get_ui_language
 from routers.session_router import router as session_router
 from services.chat.conversation_summary import shutdown_summaries
 from services.session.lifecycle import start_cleanup, stop_cleanup
@@ -91,7 +91,10 @@ def handle_app_error(request: Request, error: AppError) -> JSONResponse:
         logger.warning(f"Dış servis hatası ({request.url.path}): {error}")
     return JSONResponse(
         status_code=status_code,
-        content={"detail": get_message(error.message_key, **error.params), "code": error.message_key},
+        content={
+            "detail": get_message(error.message_key, get_ui_language(request), **error.params),
+            "code": error.message_key,
+        },
     )
 
 
