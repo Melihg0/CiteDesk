@@ -29,8 +29,9 @@ class ModelReply(NamedTuple):
 
     text: str
     input_tokens: int
-    output_tokens: int
+    output_tokens: int  # düşünme tokenları dahil
     problem: str | None = None
+    thinking_tokens: int | None = None  # sağlayıcı ayrıca bildirmediyse None
 
 
 def request_model(
@@ -173,6 +174,7 @@ def _request_gemini(
         (usage and usage.prompt_token_count) or 0,
         ((usage and usage.candidates_token_count) or 0) + ((usage and usage.thoughts_token_count) or 0),
         problem,
+        usage.thoughts_token_count if usage else None,
     )
 
 

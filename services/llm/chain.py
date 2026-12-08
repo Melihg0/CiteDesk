@@ -53,6 +53,7 @@ def call_llm(
             if not _reserve_request(model, input_tokens):
                 continue
             attempted = True
+            started: float = deadline.now()
             try:
                 result: BaseModel = _try_model(
                     chain_name, model, thinking, messages, response_model, max_completion_tokens,
@@ -60,7 +61,7 @@ def call_llm(
                 )
             except ModelCallError as error:
                 _record_failure(model, error.reason)
-                logger.warning(f"LLM [{model}] başarısız ({error.reason}): {error}")
+                logger.warning(f"LLM [{model}] başarısız ({error.reason}, {deadline.now() - started:.1f} sn): {error}")
                 continue
             return result, model
         if attempted:
@@ -79,11 +80,16 @@ def _try_model(
     timeout_seconds: int,
 ) -> BaseModel:
     """Tek modele istek gönderir ve cevabı doğrular; kullanılamayan cevap ModelCallError(BAD_OUTPUT) olur."""
+    started: float = deadline.now()
     reply = request_model(
         model, messages, response_model, max_completion_tokens, temperature, thinking, timeout_seconds
     )
     _record_reply(model)
-    logger.info(f"LLM [{model}] ({chain_name}) token: giriş={reply.input_tokens}, çıkış={reply.output_tokens}")
+    thinking_tokens: int | str = "-" if reply.thinking_tokens is None else reply.thinking_tokens
+    logger.info(
+        f"LLM [{model}] ({chain_name}) token: giriş={reply.input_tokens}, çıkış={reply.output_tokens}, "
+        f"düşünme={thinking_tokens} · süre={deadline.now() - started:.1f} sn"
+    )
     if reply.problem:
         raise ModelCallError(FailureReason.BAD_OUTPUT, reply.problem)
     try:

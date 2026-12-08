@@ -100,9 +100,9 @@ class Settings:
     # "answer" zincirine, gerisi "helper" zincirine gider
     LLM_CHAINS: dict[str, list[tuple[str, str]]] = {
         "answer": [
-            ("gemini-3.5-flash-lite", "low"),
+            ("gemini-3.5-flash-lite", "medium"),
             ("openai/gpt-oss-120b", "low"),
-            ("gemini-3.1-flash-lite", "low"),
+            ("gemini-3.1-flash-lite", "medium"),
         ],
         "helper": [
             ("openai/gpt-oss-20b", "low"),
@@ -116,9 +116,10 @@ class Settings:
     # Model arada hiç cevap vermeden art arda bu kadar yoğunluk hatası verirse günlük hakkı bitmiş sayılır
     LLM_OVERLOAD_STREAK_LIMIT: int = 3
     LLM_TOKEN_ESTIMATE_MARGIN: float = 1.1     # tiktoken (o200k) sayımına eklenen pay
-    # Gemini'de düşünme tokenları cevap sınırının içinden düşer (gemini-3.1-flash-lite "low" ile ~1.600 harcadı);
-    # görevin cevap sınırına bu pay eklenir. Groq'a giden istekler ve bütçeleri değişmez
-    LLM_GEMINI_THINKING_ALLOWANCE_TOKENS: int = 2000
+    # Gemini'de düşünme tokenları cevap sınırının içinden düşer; görevin cevap sınırına bu pay eklenir
+    # (gemini-3.5-flash-lite "medium" ile en çok ~4.700 harcadı; 20 sn'lik denemede ~6.500'den fazlası zaten
+    # zaman aşımına uğrar). Groq'a giden istekler ve bütçeleri değişmez
+    LLM_GEMINI_THINKING_ALLOWANCE_TOKENS: int = 8000
     # Database and file paths
     SQLITE_DB_PATH: str = os.path.join("db", "citedesk.db")
     UPLOAD_DIR: str = "uploads"
