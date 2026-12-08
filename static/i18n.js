@@ -245,7 +245,7 @@ let uiLanguage = initialLanguage();
 // Cookie'deki seçim; ilk açılışta tarayıcı dili Türkçeyse "tr", değilse "en"
 function initialLanguage() {
   const saved = (document.cookie.match(new RegExp(`(?:^|; )${LANGUAGE_COOKIE}=([^;]*)`)) || [])[1];
-  if (saved in MESSAGES) return saved;
+  if (Object.hasOwn(MESSAGES, saved)) return saved;
   return (navigator.language || "").toLowerCase().startsWith("tr") ? "tr" : "en";
 }
 
