@@ -33,8 +33,8 @@ logger = logging.getLogger(__name__)
 def validate_chat_request(request: ChatRequest, session_id: str) -> list[dict]:
     """
     Modellere gitmeden önceki kontroller: mod, mesaj, belge sayısı, sohbetin ve belgelerin varlığı
-    ve hazır olması, sadeleştirme isteniyorsa sadeleştirilecek bir cevap. Başka oturumun kaydı yokmuş gibi davranılır. request.doc_ids tekrarsız hale getirilir.
-    Seçili belgelerin kayıtlarını döndürür.
+    ve hazır olması, sadeleştirme isteniyorsa sadeleştirilecek bir cevap. Başka oturumun kaydı yokmuş gibi
+    davranılır. request.doc_ids tekrarsız hale getirilir. Seçili belgelerin kayıtlarını döndürür.
     """
     if request.mode == "legal":
         raise InvalidInputError("legal_mode_unavailable")

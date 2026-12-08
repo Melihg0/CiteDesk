@@ -52,8 +52,8 @@ def simplify_answer(
     question: str, answer: dict, doc_ids: list[str], language: str
 ) -> tuple[ChatResponse, list[dict], str]:
     """
-    find_simplifiable'ın bulduğu cevabı cevap zincirine language dilinde yeniden anlattırır. Modele yalnızca seçili belgelerin
-    (doc_ids) kanıt parçaları gider: silinen ya da seçimden çıkarılan belgenin metni yeniden gönderilmez.
+    find_simplifiable'ın bulduğu cevabı cevap zincirine language dilinde yeniden anlattırır. Modele yalnızca
+    seçili belgelerin (doc_ids) kanıt parçaları gider: silinen ya da seçimden çıkarılan belgenin metni yeniden gönderilmez.
     Cevabı, kopyalanan kanıt kayıtlarını (chunk_text dahil) ve cevabı yazan modeli döndürür.
     """
     evidence: list[dict] = answer["references"].get("evidence", [])
