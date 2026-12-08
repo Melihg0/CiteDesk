@@ -1,5 +1,6 @@
 """chats ve chat_messages tablolarının sorguları."""
 import json
+import sqlite3
 
 from db.connection import get_db_connection
 
@@ -97,7 +98,49 @@ def get_recent_messages(chat_id: str, limit: int) -> list[dict]:
             (chat_id, limit)
         ).fetchall()
 
-    return [
-        {"role": row["role"], "content": row["content"], "references": json.loads(row["references_json"])}
-        for row in reversed(rows)
-    ]
+    return [_to_message(row) for row in reversed(rows)]
+
+
+def get_unsummarized_messages(chat_id: str, limit: int | None = None) -> list[dict]:
+    """
+    Sohbetin henüz özete katılmamış mesajlarını eskiden yeniye döndürür; limit verilirse en yeni limit
+    tanesini. Öğeler get_recent_messages biçimindedir ve ayrıca "id" taşır.
+    """
+    with get_db_connection() as conn:
+        rows = conn.execute(
+            "SELECT id, role, content, references_json FROM chat_messages "
+            "WHERE chat_id = ? AND is_summarized = 0 ORDER BY id DESC LIMIT ?",
+            (chat_id, -1 if limit is None else limit)   # -1: SQLite'ta sınırsız
+        ).fetchall()
+
+    return [{"id": row["id"], **_to_message(row)} for row in reversed(rows)]
+
+
+def get_chat_summary(chat_id: str) -> str:
+    """Sohbetin eski mesajlarının özetini döndürür; sohbet ya da özet yoksa boş metin."""
+    with get_db_connection() as conn:
+        row = conn.execute("SELECT cumulative_summary FROM chats WHERE chat_id = ?", (chat_id,)).fetchone()
+    return (row["cumulative_summary"] or "") if row else ""
+
+
+def save_summary_and_mark_messages(chat_id: str, summary: str, last_message_id: int) -> bool:
+    """
+    Tek işlemde last_message_id'ye kadarki mesajları özetlenmiş işaretler ve sohbetin özetini değiştirir.
+    İşaretlenecek mesaj kalmadıysa (sohbet silinmiş ya da başka bir iş özetlemiş) hiçbir şey yazmadan
+    False döner.
+    """
+    with get_db_connection() as conn:
+        marked = conn.execute(
+            "UPDATE chat_messages SET is_summarized = 1 WHERE chat_id = ? AND id <= ? AND is_summarized = 0",
+            (chat_id, last_message_id)
+        ).rowcount
+        if not marked:
+            return False
+        conn.execute("UPDATE chats SET cumulative_summary = ? WHERE chat_id = ?", (summary, chat_id))
+        conn.commit()
+    return True
+
+
+def _to_message(row: sqlite3.Row) -> dict:
+    """chat_messages satırını {"role", "content", "references"} sözlüğüne çevirir."""
+    return {"role": row["role"], "content": row["content"], "references": json.loads(row["references_json"])}

@@ -1,5 +1,8 @@
 from core.config import settings
 
+# Kaynak konumunun modele yazılan adı; listede olmayan tür (pdf) sayfadır
+_LOCATION_NAMES: dict[str, str] = {"youtube": "second", "web": "section"}
+
 
 def format_message_lines(messages: list[dict], max_chars: int) -> list[str]:
     """
@@ -34,6 +37,29 @@ def format_chat_memory(messages: list[dict], max_chars: int = settings.CHAT_MEMO
         "claim and every evidence quote must still come from SOURCE CHUNKS below.\n\n"
         "RECENT MESSAGES:\n" + "\n".join(lines)
     )
+
+
+def format_conversation_summary(summary: str) -> str:
+    """Eski mesajların özetini hafıza bloğunun önüne giden bölüme çevirir; özet yoksa boş metin."""
+    if not summary:
+        return ""
+    return f"EARLIER CONVERSATION SUMMARY (context only, not a source of facts):\n{summary}"
+
+
+def format_summary_request(previous_summary: str, messages: list[dict], max_chars: int) -> str:
+    """
+    Sohbet özeti isteğinin kullanıcı mesajını kurar: önceki özet ve özete katılacak mesajlar. Asistan
+    satırının sonuna cevabın kaynakları (belge adı ve konum) eklenir; metin kısaltılsa da kaynaklar kalır.
+    """
+    lines: list[str] = []
+    for message, line in zip(messages, format_message_lines(messages, max_chars)):
+        sources: list[str] = list(dict.fromkeys(
+            f"{item['source_title']} ({_LOCATION_NAMES.get(item['source_type'], 'page')} {item['location']})"
+            for item in message["references"].get("evidence", [])
+        ))
+        lines.append(f"{line} | Sources: {', '.join(sources)}" if sources else line)
+
+    return f"PREVIOUS SUMMARY:\n{previous_summary or '(empty)'}\n\nOLDER MESSAGES:\n" + "\n".join(lines)
 
 
 def format_contextual_question(message: str, search_query: str) -> str:
@@ -142,6 +168,23 @@ Return three fields:
 3. language: the English name of the language the NEW MESSAGE is written in (for example "Turkish", "English", "German"). Judge by grammar and ordinary words, not by technical terms, names or quoted text. If the NEW MESSAGE is too short or ambiguous to tell (for example "ok?"), use the language of the user's previous message in RECENT MESSAGES.
 
 RECENT MESSAGES are only for understanding references and the language of very short messages. Do not answer the question."""
+
+
+def get_chat_summary_prompt() -> str:
+    """
+    Sohbetin eski mesajlarını özete katarken yardımcı zincire giden İngilizce talimatı döndürür.
+    Model önceki özetin yerine geçecek tek paragraflık İngilizce bir özet yazar.
+    """
+    return """You maintain the running memory of a document question-answering conversation. You receive the PREVIOUS SUMMARY (it may be empty) and OLDER MESSAGES that are being removed from the live conversation. Produce an UPDATED SUMMARY that replaces the previous one.
+
+Rules:
+1. Write the summary in English, as one compact paragraph of 120 to 150 words.
+2. Keep: the user's goals and open topics; which documents and page numbers were discussed; key facts, figures, names and conclusions the assistant gave; anything the user asked to remember.
+3. Copy proper names, numbers, dates and document titles exactly as written.
+4. Drop greetings, filler and repetition. Do not copy long quotes.
+5. Never add information that is not in the PREVIOUS SUMMARY or the OLDER MESSAGES. Do not answer any question.
+6. Keep the difference between what the document states and what it does not state. If the assistant said the document does not state something (for example a reason), keep that as a gap; never turn a nearby fact into the missing reason. Mark general knowledge from the assistant's additional explanation as general knowledge, not as document content.
+7. If an old topic is clearly finished, compress it to a few words so newer topics keep their detail."""
 
 
 def get_document_summary_prompt() -> str:

@@ -27,6 +27,7 @@ from routers.chat_router import router as chat_router
 from routers.document_router import router as document_router
 from routers.session_router import attach_session
 from routers.session_router import router as session_router
+from services.chat.conversation_summary import shutdown_summaries
 from services.session.lifecycle import start_cleanup, stop_cleanup
 from services.sources.library import delete_orphan_pdfs, fail_interrupted_documents, start_discarding_points
 from services.sources.pipeline import shutdown_processing
@@ -64,7 +65,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     yield
     stop_cleanup()
     shutdown_processing()
-    logger.info("Sırada bekleyen belge işleri iptal edildi.")
+    shutdown_summaries()
+    logger.info("Sırada bekleyen belge ve sohbet özeti işleri iptal edildi.")
 
 
 app = FastAPI(

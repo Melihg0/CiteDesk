@@ -5,14 +5,15 @@ alıntı doğrulama ve kayıt.
 import logging
 import uuid
 
-from agents.prompts import format_contextual_question, get_chat_system_prompt
+from agents.prompts import format_contextual_question, format_conversation_summary, get_chat_system_prompt
 from core.config import settings
 from core.deadline import elapsed_seconds
 from core.errors import ConflictError, ExternalServiceError, InvalidInputError, NotFoundError
 from core.messages import get_message
-from db.chats import get_chat, get_recent_messages, save_chat_exchange
+from db.chats import get_chat, get_chat_summary, get_unsummarized_messages, save_chat_exchange
 from db.documents import get_documents_by_ids
 from models.schemas import ChatRequest, ChatResponse, ModelAnswer, QuestionRoute
+from services.chat.conversation_summary import schedule_summary
 from services.chat.document_summary import build_overview_response
 from services.chat.prompt_builder import fit_chat_prompt
 from services.chat.question_rewrite import build_search_text, get_previous_chunks, route_question
@@ -53,20 +54,24 @@ def validate_chat_request(request: ChatRequest, session_id: str) -> list[dict]:
 def answer_chat(request: ChatRequest, session_id: str, documents: list[dict]) -> ChatResponse:
     """
     Kontrolleri geçmiş isteği cevaplar. Önce küçük model mesajın türünü belirler; "document_overview"
-    ise belgelerin hazır ön özeti gösterilir, değilse chunk'lardan cevap üretilir. Sohbetin son mesajları
-    hafıza olarak eklenir, cevap hazır olunca soru-cevap kaydedilir; hata olursa hiçbir şey kaydedilmez.
+    ise belgelerin hazır ön özeti gösterilir, değilse chunk'lardan cevap üretilir. Cevap modeline hafıza olarak
+    eski konuşmanın özeti ve özetlenmemiş son mesajlar gider; soru çözümleme yalnızca son mesajları görür.
+    Cevap hazır olunca soru-cevap kaydedilir (hata olursa hiçbir şey kaydedilmez) ve özet arka plana verilir.
     """
     chat_id: str = request.chat_id or str(uuid.uuid4())
-    recent_messages: list[dict] = get_recent_messages(chat_id, settings.CHAT_MEMORY_KEEP_MESSAGES)
+    # Önce mesajlar, sonra özet okunur: arada arka plan özeti yazılırsa bilgi iki kez gider, kaybolmaz
+    history: list[dict] = get_unsummarized_messages(chat_id, settings.CHAT_MEMORY_MAX_MESSAGES)
+    summary: str = get_chat_summary(chat_id)
+    logger.info(f"Sohbet hafızası: özet {'var' if summary else 'yok'}, {len(history)} ham mesaj")
 
-    route: QuestionRoute = route_question(request.message, recent_messages)
+    route: QuestionRoute = route_question(request.message, history[-settings.CHAT_MEMORY_KEEP_MESSAGES:])
     response: ChatResponse | None = (
         build_overview_response(documents, route.language) if route.intent == "document_overview" else None
     )
     verified: list[dict] = []
     model: str | None = None  # cevabı yazan model; hazır özette ve boş aramada yoktur
     if response is None:
-        response, verified, model = _answer_from_chunks(request, documents, route, recent_messages)
+        response, verified, model = _answer_from_chunks(request, documents, route, history, summary)
 
     response.chat_id = chat_id
     # Cevap üretilirken silinen sohbet kayıtla geri gelmesin
@@ -89,11 +94,12 @@ def answer_chat(request: ChatRequest, session_id: str, documents: list[dict]) ->
             ],
         },
     )
+    schedule_summary(chat_id, len(history) + 2)   # az önce kaydedilen soru ve cevap dahil
     return response
 
 
 def _answer_from_chunks(
-    request: ChatRequest, documents: list[dict], route: QuestionRoute, recent_messages: list[dict]
+    request: ChatRequest, documents: list[dict], route: QuestionRoute, history: list[dict], summary: str
 ) -> tuple[ChatResponse, list[dict], str | None]:
     """
     "follow_up" ise önceki cevabın chunk'larını kullanır, değilse (ya da yoksa) belgelerde arar.
@@ -102,7 +108,7 @@ def _answer_from_chunks(
     """
     is_follow_up: bool = route.intent == "follow_up"
     previous_question: str | None = (
-        next((m["content"] for m in reversed(recent_messages) if m["role"] == "user"), None)
+        next((m["content"] for m in reversed(history) if m["role"] == "user"), None)
         if is_follow_up else None
     )
     question: str = (
@@ -112,7 +118,7 @@ def _answer_from_chunks(
 
     # Belge seçimi sohbet sırasında değişebilir: yalnızca şu an seçili belgelerin önceki chunk'ları kullanılır
     chunks: list[dict] = [
-        chunk for chunk in (get_previous_chunks(recent_messages) if is_follow_up else [])
+        chunk for chunk in (get_previous_chunks(history) if is_follow_up else [])
         if chunk["doc_id"] in request.doc_ids
     ]
     used_previous_chunks: bool = bool(chunks)
@@ -121,7 +127,7 @@ def _answer_from_chunks(
 
     model: str | None = None
     if chunks:
-        response, verified, model = generate_answer(chunks, documents, question, recent_messages, route.language)
+        response, verified, model = generate_answer(chunks, documents, question, history, route.language, summary)
     else:
         response = ChatResponse(
             status="not_found", document_answer=get_message("answer_not_found"), explanation="", evidence=[]
@@ -138,7 +144,7 @@ def _answer_from_chunks(
             new_chunks: list[dict] = retrieve_relevant_chunks(search_text, documents)
             if new_chunks:
                 retry_response, retry_verified, retry_model = generate_answer(
-                    new_chunks, documents, question, recent_messages, route.language
+                    new_chunks, documents, question, history, route.language, summary
                 )
                 if retry_response.status == "found":
                     response, verified, model = retry_response, retry_verified, retry_model
@@ -149,14 +155,17 @@ def _answer_from_chunks(
 
 
 def generate_answer(
-    chunks: list[dict], documents: list[dict], question: str, history: list[dict], language: str
+    chunks: list[dict], documents: list[dict], question: str, history: list[dict], language: str,
+    summary: str = "",
 ) -> tuple[ChatResponse, list[dict], str]:
     """
-    Chunk'ları, soruyu ve hafızayı cevap zincirine gönderir (cevap language dilinde), alıntıları modele
-    giden chunk'larda doğrular. Cevabı, doğrulanan alıntıları ve cevabı yazan modeli döndürür.
+    Chunk'ları, soruyu ve hafızayı (son mesajlar ve eski konuşmanın özeti) cevap zincirine gönderir
+    (cevap language dilinde), alıntıları modele giden chunk'larda doğrular. Cevabı, doğrulanan alıntıları
+    ve cevabı yazan modeli döndürür.
     """
     messages, sent_chunks = fit_chat_prompt(
-        get_chat_system_prompt(language), chunks, documents, question, history
+        get_chat_system_prompt(language), chunks, documents, question, history,
+        format_conversation_summary(summary),
     )
     model_answer, model = call_llm(
         "answer",

@@ -66,6 +66,15 @@ class DocumentSummary(BaseModel):
     )
 
 
+class ChatSummary(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    summary: str = Field(
+        ...,
+        description="Updated running summary of the conversation, in English, one paragraph of 120 to 150 words."
+    )
+
+
 class SummaryTranslation(BaseModel):
     model_config = ConfigDict(extra="forbid")
 

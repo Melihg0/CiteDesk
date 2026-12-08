@@ -188,7 +188,8 @@ class Settings:
     QUOTE_FUZZY_MIN_CHARS: int = 20    # Bulanık eşleşme yalnızca bu uzunluk ve üstündeki alıntılara uygulanır
 
     # Sohbet hafızası
-    CHAT_MEMORY_KEEP_MESSAGES: int = 2         # Modele hafıza olarak giden son mesaj sayısı (1 soru + 1 cevap)
+    CHAT_MEMORY_KEEP_MESSAGES: int = 2         # Soru çözümlemenin gördüğü ve özetlemeden sonra ham kalan son mesajlar
+    CHAT_MEMORY_MAX_MESSAGES: int = 6          # Sohbet modeline giden en fazla özetlenmemiş mesaj (özet henüz yoksa)
     CHAT_MEMORY_MESSAGE_MAX_CHARS: int = 900   # Hafızadaki her mesajın en fazla karakter sayısı
     CHAT_MEMORY_MIN_MESSAGES: int = 2          # İstek bütçesi aşılınca hafızada en az bu kadar son mesaj kalır
     CHAT_MEMORY_SHORT_MESSAGE_CHARS: int = 450  # Bütçe hâlâ aşılıyorsa mesajlar bu uzunluğa kısaltılır
@@ -196,6 +197,13 @@ class Settings:
     CHAT_MAX_DOCUMENTS: int = 5                # Bir sohbette birlikte seçilebilecek en fazla belge
     CHAT_LIST_LIMIT: int = 30                  # Geçmiş sohbetler listesinde gösterilen en fazla sohbet
     CHAT_HISTORY_MAX_MESSAGES: int = 200       # Eski sohbet açılınca döndürülen en fazla mesaj
+
+    # Sohbet özeti (yardımcı zincir, services/chat/conversation_summary.py)
+    CHAT_SUMMARY_TRIGGER_MESSAGES: int = 6     # Özetlenmemiş mesaj bu sayıya ulaşınca eskiler özete katılır
+    CHAT_SUMMARY_TEMPERATURE: float = 0.2
+    CHAT_SUMMARY_MAX_INPUT_TOKENS: int = 2000
+    CHAT_SUMMARY_MAX_COMPLETION_TOKENS: int = 600  # Özet cevabı üst sınırı (reasoning dahil; özet ~220 token)
+    CHAT_SUMMARY_MAX_CHARS: int = 2000         # Model uzun yazarsa kaydedilen özet burada kesilir
 
     # Soru çözümleme (küçük model, services/chat/question_rewrite.py)
     ROUTER_MAX_INPUT_TOKENS: int = 1400
