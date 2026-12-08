@@ -62,9 +62,9 @@ class SimplifiedAnswer(BaseModel):
 class QuestionRoute(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    intent: Literal["new_question", "follow_up", "document_overview"] = Field(
+    intent: Literal["new_question", "follow_up", "simplify", "document_overview"] = Field(
         ...,
-        description="Type of the new message: new_question, follow_up or document_overview."
+        description="Type of the new message: new_question, follow_up, simplify or document_overview."
     )
     search_query: str = Field(
         ...,
@@ -114,6 +114,7 @@ class SourceQuote(BaseModel):
     source_type: str
     location: int  # PDF → sayfa no, YouTube → saniye, Web → bölüm no (anlamı source_type belirler)
     quote: str
+    match_text: str = ""  # chunk'ta eşleşen özgün metin (PDF içi arama); bulanık eşleşmede alıntıdan farklıdır
 
 
 class ChatResponse(BaseModel):

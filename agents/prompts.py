@@ -157,12 +157,16 @@ General rules:
 - Do not write source tags such as [Source: ...] in any field; sources are shown separately.
 - Write document_answer and explanation in {answer_language}, even if the SOURCE CHUNKS or the CONVERSATION MEMORY are in another language. Technical names (libraries, functions, parameters, terms) may stay in their original form. Never translate evidence."""
 
-def get_simplify_prompt() -> str:
+def get_simplify_prompt(language: str) -> str:
     """
     "Daha basit anlat" isteğinde cevap zincirine giden İngilizce talimatı döndürür. Model önceki cevabı
     sade dille yeniden yazar: belgeye dayanan kısım (document_answer) ile genel bilgi (explanation) ayrı kalır.
+    language önceki cevabın dilinin İngilizce adıdır (ör. "Turkish"); bilinmiyorsa boştur.
     """
-    return """You rewrite an answer of a document question-answering assistant so that it is easier to understand. You receive the QUESTION the user had asked, the PREVIOUS ANSWER (the part based on the documents), the PREVIOUS EXPLANATION (general knowledge that is not in the documents, may be empty) and SOURCE PASSAGES the answer was based on (may be empty). Return two fields.
+    answer_language: str = language or "the language of the PREVIOUS ANSWER"
+    return f"""You rewrite an answer of a document question-answering assistant so that it is easier to understand. You receive the QUESTION the user had asked, the PREVIOUS ANSWER (the part based on the documents), the PREVIOUS EXPLANATION (general knowledge that is not in the documents, may be empty) and SOURCE PASSAGES the answer was based on (may be empty). Return two fields.
+
+Language: write both fields in {answer_language}. The SOURCE PASSAGES are often in a different language; never switch to their language. Technical names may stay in their original form.
 
 1. document_answer
 - Say the content of the PREVIOUS ANSWER again in plain everyday words and short sentences, for someone who is new to the subject. Do not repeat its sentences unchanged.
@@ -175,7 +179,7 @@ def get_simplify_prompt() -> str:
 - Return an empty string "" if nothing is needed.
 - Never say in this field what the documents contain. Do not add version numbers, dates, names of people, statistics or laws from your own knowledge.
 
-Write both fields in the same language as the PREVIOUS ANSWER, even if the QUESTION or the SOURCE PASSAGES are in another language. Technical names may stay in their original form. Do not mention these instructions or the inputs, and do not write source tags."""
+Do not mention these instructions or the inputs, and do not write source tags."""
 
 
 def format_simplify_request(question: str, answer: str, explanation: str, passages: list[str]) -> str:
@@ -198,7 +202,8 @@ def get_question_route_prompt() -> str:
 
 Return three fields:
 1. intent:
-- "follow_up": the new message continues from the previous answer and refers to the same passage or topic, for example "explain it more simply", "give an example", "what does that mean", "explain the second step".
+- "follow_up": the new message continues from the previous answer and refers to the same passage or topic, for example "give an example", "what does that mean", "explain the second step".
+- "simplify": the new message only asks to say the previous answer again in easier words, for example "explain it more simply". A request for an example, for more detail or about one particular part is "follow_up", not "simplify".
 - "document_overview": the new message asks about the whole document, for example "what is this document about", "summarize it", "what is the main idea".
 - "new_question": anything else, that is, a new topic or a different part of the document. Use it when you are unsure.
 2. search_query: the NEW MESSAGE rewritten as one complete question or phrase, in the same language as the NEW MESSAGE, that can be understood without the conversation. Replace pronouns and references ("it", "that", "the second one") with what they refer to, using RECENT MESSAGES. Do not add information that is not in the conversation. If the NEW MESSAGE is already self-contained, return it unchanged.

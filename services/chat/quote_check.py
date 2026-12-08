@@ -26,11 +26,33 @@ def normalize_text(text: str) -> str:
     return " ".join(text.split()).lower()
 
 
+def get_matched_text(chunk_text: str, start: int, end: int, whole_words: bool) -> str:
+    """
+    normalize_text(chunk_text) içindeki [start, end) aralığına denk gelen özgün kelimeleri tek boşlukla
+    döndürür (büyük harf ve Türkçe karakterler korunur; arayüz PDF'te bunu arar). whole_words True ise
+    yalnızca aralığın tamamen içinde kalan kelimeler, değilse aralığa değen bütün kelimeler alınır.
+    """
+    selected: list[str] = []
+    position: int = 0
+    for word in chunk_text.split():
+        length: int = len(normalize_text(word))
+        if not length:
+            continue
+        word_end: int = position + length
+        inside: bool = position >= start and word_end <= end
+        touches: bool = position < end and word_end > start
+        if inside or (touches and not whole_words):
+            selected.append(word)
+        position = word_end + 1  # kelimeler arasındaki tek boşluk
+    return " ".join(selected)
+
+
 def check_quotes(quotes: list[str], chunks: list[dict], documents: list[dict]) -> list[dict]:
     """
     Modelin verdiği alıntıları retrieval sırasıyla chunk'larda arar. Önce birebir (normalize edilmiş)
     arar; bulamazsa ve alıntı yeterince uzunsa en uzun ortak parça oranına bakar. Bulunan her alıntıya
-    chunk'tan doc_id ve sayfa numarasını yazar; tekrar edenleri atar, en fazla QUOTE_MAX_COUNT döndürür.
+    chunk'tan doc_id, sayfa numarasını ve chunk'ta eşleşen metni (match_text) yazar; tekrar edenleri atar,
+    en fazla QUOTE_MAX_COUNT döndürür.
     """
     documents_by_id: dict[str, dict] = {doc["doc_id"]: doc for doc in documents}
     normalized_chunks: list[str] = [normalize_text(chunk["text"]) for chunk in chunks]
@@ -43,12 +65,16 @@ def check_quotes(quotes: list[str], chunks: list[dict], documents: list[dict]) -
             continue
 
         for chunk, chunk_normalized in zip(chunks, normalized_chunks):
-            found: bool = quote_normalized in chunk_normalized
+            start: int = chunk_normalized.find(quote_normalized)
+            size: int = len(quote_normalized)
+            exact: bool = start >= 0
+            found: bool = exact
             if not found and len(quote_normalized) >= settings.QUOTE_FUZZY_MIN_CHARS:
                 longest_match = SequenceMatcher(
                     None, chunk_normalized, quote_normalized, autojunk=False
                 ).find_longest_match(0, len(chunk_normalized), 0, len(quote_normalized))
                 found = longest_match.size >= settings.QUOTE_FUZZY_RATIO * len(quote_normalized)
+                start, size = longest_match.a, longest_match.size
 
             if found:
                 doc_info: dict = documents_by_id.get(chunk["doc_id"], {})
@@ -58,6 +84,7 @@ def check_quotes(quotes: list[str], chunks: list[dict], documents: list[dict]) -
                     "source_type": doc_info.get("source_type", "pdf"),
                     "location": chunk["page_number"],
                     "quote": quote,
+                    "match_text": get_matched_text(chunk["text"], start, start + size, whole_words=not exact),
                     "chunk_text": chunk["text"],
                 })
                 seen.add(quote_normalized)

@@ -76,18 +76,28 @@ def answer_chat(request: ChatRequest, session_id: str, documents: list[dict], ui
     summary: str = get_chat_summary(chat_id)
     logger.info(f"Sohbet hafızası: özet {'var' if summary else 'yok'}, {len(history)} ham mesaj")
 
+    previous: tuple[str, dict] | None = find_simplifiable(history)
     response: ChatResponse | None = None
     verified: list[dict] = []
     model: str | None = None  # cevabı yazan model; hazır özette ve boş aramada yoktur
+    language: str  # cevabın dili (İngilizce adı); soru çözümleme belirleyemediyse boş
     if request.action == "simplify":
-        previous: tuple[str, dict] | None = find_simplifiable(history)
         if previous is None:  # kontrolden sonra sohbete başka bir cevap yazılmış
             raise InvalidInputError("nothing_to_simplify")
-        response, verified, model = simplify_answer(*previous, request.doc_ids)
+        language = previous[1]["references"].get("language", "")
+        response, verified, model = simplify_answer(*previous, request.doc_ids, language)
     else:
         route: QuestionRoute = route_question(request.message, history[-settings.CHAT_MEMORY_KEEP_MESSAGES:])
-        if route.intent == "document_overview":
-            response = build_overview_response(documents, route.language)
+        language = route.language
+        if route.intent == "simplify":
+            # Hazır özetin chunk'ı yok: aramaya düşmek yerine özetin kendisi sadeleştirilir. Diğer cevaplarda
+            # istek, önceki chunk'larla cevaplanan bir devam sorusudur
+            if previous and previous[1]["references"]["status"] == "summary":
+                response, verified, model = simplify_answer(*previous, request.doc_ids, language)
+            else:
+                route = route.model_copy(update={"intent": "follow_up"})
+        elif route.intent == "document_overview":
+            response = build_overview_response(documents, language)
         if response is None:
             response, verified, model = _answer_from_chunks(request, documents, route, history, summary)
 
@@ -105,6 +115,7 @@ def answer_chat(request: ChatRequest, session_id: str, documents: list[dict], ui
         references={
             **({"model": model} if model else {}),  # yalnızca kayıtta; kullanıcıya dönmez
             "status": response.status,
+            "language": language,  # sadeleştirme aynı dilde yazabilsin
             "explanation": response.explanation,
             "evidence": [
                 {**quote.model_dump(), "chunk_text": item["chunk_text"]}

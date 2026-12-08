@@ -28,14 +28,14 @@ def find_simplifiable(messages: list[dict]) -> tuple[str, dict] | None:
     return messages[-2]["content"], messages[-1]
 
 
-def build_simplify_messages(question: str, answer: dict, passages: list[str]) -> list[dict]:
+def build_simplify_messages(question: str, answer: dict, passages: list[str], language: str) -> list[dict]:
     """
-    Sadeleştirme isteğini kurar. SIMPLIFY_MAX_INPUT_TOKENS aşılırsa kanıt parçaları sondan atılır; soru ve
-    önceki cevap olduğu gibi kalır.
+    Sadeleştirme isteğini kurar (cevap language dilinde; boşsa önceki cevabın dilinde).
+    SIMPLIFY_MAX_INPUT_TOKENS aşılırsa kanıt parçaları sondan atılır; soru ve önceki cevap olduğu gibi kalır.
     """
     while True:
         messages: list[dict] = [
-            {"role": "system", "content": get_simplify_prompt()},
+            {"role": "system", "content": get_simplify_prompt(language)},
             {"role": "user", "content": format_simplify_request(
                 question, answer["content"], answer["references"].get("explanation", ""), passages
             )},
@@ -48,9 +48,11 @@ def build_simplify_messages(question: str, answer: dict, passages: list[str]) ->
         passages = passages[:-1]
 
 
-def simplify_answer(question: str, answer: dict, doc_ids: list[str]) -> tuple[ChatResponse, list[dict], str]:
+def simplify_answer(
+    question: str, answer: dict, doc_ids: list[str], language: str
+) -> tuple[ChatResponse, list[dict], str]:
     """
-    find_simplifiable'ın bulduğu cevabı cevap zincirine yeniden anlattırır. Modele yalnızca seçili belgelerin
+    find_simplifiable'ın bulduğu cevabı cevap zincirine language dilinde yeniden anlattırır. Modele yalnızca seçili belgelerin
     (doc_ids) kanıt parçaları gider: silinen ya da seçimden çıkarılan belgenin metni yeniden gönderilmez.
     Cevabı, kopyalanan kanıt kayıtlarını (chunk_text dahil) ve cevabı yazan modeli döndürür.
     """
@@ -58,7 +60,7 @@ def simplify_answer(question: str, answer: dict, doc_ids: list[str]) -> tuple[Ch
     passages: list[str] = list(dict.fromkeys(item["chunk_text"] for item in evidence if item["doc_id"] in doc_ids))
     result, model = call_llm(
         "answer",
-        build_simplify_messages(question, answer, passages),
+        build_simplify_messages(question, answer, passages, language),
         SimplifiedAnswer,
         max_completion_tokens=settings.SIMPLIFY_MAX_COMPLETION_TOKENS,
         temperature=settings.SIMPLIFY_TEMPERATURE,
