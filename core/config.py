@@ -105,7 +105,7 @@ class Settings:
         "answer": [
             ("gemini-3.5-flash-lite", "medium"),
             ("openai/gpt-oss-120b", "low"),
-            ("gemini-3.1-flash-lite", "medium"),
+            ("gemini-3.1-flash-lite", "low"),
         ],
         "helper": [
             ("openai/gpt-oss-20b", "low"),
