@@ -1,4 +1,5 @@
 import logging
+import mimetypes
 import os
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -108,6 +109,9 @@ app.include_router(document_router)
 app.include_router(chat_router)
 app.include_router(session_router)
 # Arayüz dosyaları /static altında; /api/* adresleriyle çakışmaz
+# PDF.js dosya türleri: bazı sistemlerde .mjs düz metin sayılır ve tarayıcı modülü çalıştırmaz
+mimetypes.add_type("text/javascript", ".mjs")
+mimetypes.add_type("application/wasm", ".wasm")
 app.mount("/static", StaticFiles(directory=settings.STATIC_DIR), name="static")
 
 
