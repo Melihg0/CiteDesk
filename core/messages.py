@@ -64,6 +64,10 @@ MESSAGES: dict[str, dict[str, str]] = {
         "tr": "Seçilen belgelerden bazıları henüz hazır değil veya işlenemedi.",
         "en": "Some of the selected documents are not ready yet or could not be processed.",
     },
+    "nothing_to_simplify": {
+        "tr": "Bu sohbette sadeleştirilecek bir cevap yok.",
+        "en": "There is no answer to simplify in this chat.",
+    },
     "answer_not_found": {
         "tr": "Belgede bu soruyu doğrudan cevaplayan bir bölüm bulamadım.",
         "en": "I could not find a passage in the document that answers this question directly.",

@@ -9,7 +9,13 @@ from agents.prompts import format_contextual_question, format_conversation_summa
 from core.config import settings
 from core.deadline import elapsed_seconds
 from core.errors import ConflictError, ExternalServiceError, InvalidInputError, NotFoundError
-from db.chats import get_chat, get_chat_summary, get_unsummarized_messages, save_chat_exchange
+from db.chats import (
+    get_chat,
+    get_chat_summary,
+    get_recent_messages,
+    get_unsummarized_messages,
+    save_chat_exchange,
+)
 from db.documents import get_documents_by_ids
 from models.schemas import ChatRequest, ChatResponse, ModelAnswer, QuestionRoute
 from services.chat.conversation_summary import schedule_summary
@@ -17,6 +23,7 @@ from services.chat.document_summary import build_overview_response
 from services.chat.prompt_builder import fit_chat_prompt
 from services.chat.question_rewrite import build_search_text, get_previous_chunks, route_question
 from services.chat.quote_check import add_not_found_text, build_chat_response, check_quotes
+from services.chat.simplify import find_simplifiable, simplify_answer
 from services.llm.chain import call_llm
 from services.vector.retrieval import retrieve_relevant_chunks
 
@@ -26,7 +33,7 @@ logger = logging.getLogger(__name__)
 def validate_chat_request(request: ChatRequest, session_id: str) -> list[dict]:
     """
     Modellere gitmeden önceki kontroller: mod, mesaj, belge sayısı, sohbetin ve belgelerin varlığı
-    ve hazır olması. Başka oturumun kaydı yokmuş gibi davranılır. request.doc_ids tekrarsız hale getirilir.
+    ve hazır olması, sadeleştirme isteniyorsa sadeleştirilecek bir cevap. Başka oturumun kaydı yokmuş gibi davranılır. request.doc_ids tekrarsız hale getirilir.
     Seçili belgelerin kayıtlarını döndürür.
     """
     if request.mode == "legal":
@@ -47,12 +54,17 @@ def validate_chat_request(request: ChatRequest, session_id: str) -> list[dict]:
         raise NotFoundError("sources_not_found")
     if any(doc["status"] != settings.DOC_STATUS_READY for doc in documents):
         raise ConflictError("documents_not_ready")
+    if request.action == "simplify" and not (
+        request.chat_id and find_simplifiable(get_recent_messages(request.chat_id, 2))
+    ):
+        raise InvalidInputError("nothing_to_simplify")
     return documents
 
 
 def answer_chat(request: ChatRequest, session_id: str, documents: list[dict], ui_language: str) -> ChatResponse:
     """
-    Kontrolleri geçmiş isteği cevaplar. Önce küçük model mesajın türünü belirler; "document_overview"
+    Kontrolleri geçmiş isteği cevaplar. Sadeleştirme isteğinde soru çözümleme ve arama yapılmaz, son cevap
+    yeniden anlatılır. Diğer mesajlarda önce küçük model mesajın türünü belirler; "document_overview"
     ise belgelerin hazır ön özeti gösterilir, değilse chunk'lardan cevap üretilir. Cevap modeline hafıza olarak
     eski konuşmanın özeti ve özetlenmemiş son mesajlar gider; soru çözümleme yalnızca son mesajları görür.
     Cevap hazır olunca soru-cevap kaydedilir (hata olursa hiçbir şey kaydedilmez) ve özet arka plana verilir.
@@ -64,14 +76,20 @@ def answer_chat(request: ChatRequest, session_id: str, documents: list[dict], ui
     summary: str = get_chat_summary(chat_id)
     logger.info(f"Sohbet hafızası: özet {'var' if summary else 'yok'}, {len(history)} ham mesaj")
 
-    route: QuestionRoute = route_question(request.message, history[-settings.CHAT_MEMORY_KEEP_MESSAGES:])
-    response: ChatResponse | None = (
-        build_overview_response(documents, route.language) if route.intent == "document_overview" else None
-    )
+    response: ChatResponse | None = None
     verified: list[dict] = []
     model: str | None = None  # cevabı yazan model; hazır özette ve boş aramada yoktur
-    if response is None:
-        response, verified, model = _answer_from_chunks(request, documents, route, history, summary)
+    if request.action == "simplify":
+        previous: tuple[str, dict] | None = find_simplifiable(history)
+        if previous is None:  # kontrolden sonra sohbete başka bir cevap yazılmış
+            raise InvalidInputError("nothing_to_simplify")
+        response, verified, model = simplify_answer(*previous, request.doc_ids)
+    else:
+        route: QuestionRoute = route_question(request.message, history[-settings.CHAT_MEMORY_KEEP_MESSAGES:])
+        if route.intent == "document_overview":
+            response = build_overview_response(documents, route.language)
+        if response is None:
+            response, verified, model = _answer_from_chunks(request, documents, route, history, summary)
 
     response.chat_id = chat_id
     # Cevap üretilirken silinen sohbet kayıtla geri gelmesin

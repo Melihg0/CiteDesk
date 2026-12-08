@@ -1,6 +1,6 @@
 # DOSYA YOLU: models/schemas.py
 from typing import Literal, Optional
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 class ChatRequest(BaseModel):
@@ -13,6 +13,8 @@ class ChatRequest(BaseModel):
     chat_id: Optional[str] = None  # Devam eden sohbetin kimliği; boşsa yeni sohbet açılır
     mode: Literal["general", "legal"] = "general"
     enable_web_verify: bool = False
+    # Arayüz düğmesinin açık eylemi: "simplify" sohbetin son cevabını daha basit anlatır (arama yapılmaz)
+    action: Optional[Literal["simplify"]] = None
 
 
 class ModelAnswer(BaseModel):
@@ -33,6 +35,28 @@ class ModelAnswer(BaseModel):
         description="Optional general knowledge that is not in the documents, in the requested language. "
         "Empty string if not needed."
     )
+
+
+class SimplifiedAnswer(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    document_answer: str = Field(
+        ...,
+        description="The previous document-based answer said again in plain words, in the same language."
+    )
+    explanation: str = Field(
+        ...,
+        description="Optional general knowledge that is not in the documents, in the same language. "
+        "Empty string if not needed."
+    )
+
+    @field_validator("document_answer")
+    @classmethod
+    def _not_blank(cls, value: str) -> str:
+        """Boş sadeleştirme kullanılamaz: zincir sıradaki modele geçer. JSON şemasını değiştirmez."""
+        if not value.strip():
+            raise ValueError("document_answer boş")
+        return value
 
 
 class QuestionRoute(BaseModel):

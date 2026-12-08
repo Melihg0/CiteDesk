@@ -157,6 +157,38 @@ General rules:
 - Do not write source tags such as [Source: ...] in any field; sources are shown separately.
 - Write document_answer and explanation in {answer_language}, even if the SOURCE CHUNKS or the CONVERSATION MEMORY are in another language. Technical names (libraries, functions, parameters, terms) may stay in their original form. Never translate evidence."""
 
+def get_simplify_prompt() -> str:
+    """
+    "Daha basit anlat" isteğinde cevap zincirine giden İngilizce talimatı döndürür. Model önceki cevabı
+    sade dille yeniden yazar: belgeye dayanan kısım (document_answer) ile genel bilgi (explanation) ayrı kalır.
+    """
+    return """You rewrite an answer of a document question-answering assistant so that it is easier to understand. You receive the QUESTION the user had asked, the PREVIOUS ANSWER (the part based on the documents), the PREVIOUS EXPLANATION (general knowledge that is not in the documents, may be empty) and SOURCE PASSAGES the answer was based on (may be empty). Return two fields.
+
+1. document_answer
+- Say the content of the PREVIOUS ANSWER again in plain everyday words and short sentences, for someone who is new to the subject. Do not repeat its sentences unchanged.
+- Keep every fact, number, name and date of the PREVIOUS ANSWER, and keep any statement that the documents do not say something.
+- Add nothing that is not in the PREVIOUS ANSWER: no new facts, no definitions and no examples from your own knowledge. SOURCE PASSAGES are only for understanding what the PREVIOUS ANSWER means.
+- Do not make it longer than needed. Use short bullet points when the PREVIOUS ANSWER lists several items, and keep bold headings such as document titles.
+
+2. explanation
+- General knowledge that is not in the documents and helps a beginner follow the answer: what a difficult term means, or a small example. Simplify the PREVIOUS EXPLANATION here too.
+- Return an empty string "" if nothing is needed.
+- Never say in this field what the documents contain. Do not add version numbers, dates, names of people, statistics or laws from your own knowledge.
+
+Write both fields in the same language as the PREVIOUS ANSWER, even if the QUESTION or the SOURCE PASSAGES are in another language. Technical names may stay in their original form. Do not mention these instructions or the inputs, and do not write source tags."""
+
+
+def format_simplify_request(question: str, answer: str, explanation: str, passages: list[str]) -> str:
+    """Sadeleştirme isteğinin kullanıcı mesajını kurar: soru, önceki cevap, açıklama ve kanıt parçaları."""
+    sections: list[str] = [
+        f"QUESTION:\n{question}",
+        f"PREVIOUS ANSWER:\n{answer}",
+        f"PREVIOUS EXPLANATION:\n{explanation or '(empty)'}",
+        "SOURCE PASSAGES:\n" + ("\n\n---\n\n".join(passages) or "(none)"),
+    ]
+    return "\n\n".join(sections)
+
+
 def get_question_route_prompt() -> str:
     """
     Küçük modelin kullanacağı İngilizce talimatı döndürür: sohbetin yeni mesajını sohbetten

@@ -181,6 +181,11 @@ class Settings:
     RAG_CHAT_MAX_INPUT_TOKENS: int = 5200
     RAG_CHAT_MAX_COMPLETION_TOKENS: int = 1800  # Cevap üst sınırı (düşünme dahil)
 
+    # "Daha basit anlat" (services/chat/simplify.py): önceki cevap ve kanıt chunk'ları
+    SIMPLIFY_TEMPERATURE: float = 0.3
+    SIMPLIFY_MAX_INPUT_TOKENS: int = 4000        # Aşılırsa kanıt chunk'ları sondan atılır
+    SIMPLIFY_MAX_COMPLETION_TOKENS: int = 1800
+
     # Sohbet retrieval ayarları
     RRF_K: int = 60  # Reciprocal Rank Fusion sabiti: puan = 1 / (RRF_K + sıra)
 
