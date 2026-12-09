@@ -6,6 +6,7 @@ const MAX_CHARS = 2000;        // backend CHAT_MESSAGE_MAX_CHARS
 const MAX_FILE_MB = 20;        // backend MAX_UPLOAD_BYTES
 const POLL_MS = 3000;          // işlenen belge varken listenin yenilenme aralığı
 const SIDEBAR_KEY = "citedesk.sidebar";  // sol kenar tercihi (localStorage)
+const WEB_KEY = "citedesk.web";          // "Web'de de ara" tercihi (localStorage)
 
 const SUGGESTIONS = [
   { icon: "book-open", key: "suggestion_overview" },
@@ -13,6 +14,7 @@ const SUGGESTIONS = [
   { icon: "flask-conical", key: "suggestion_method" },
 ];
 const THINKING_STEPS = ["step_route", "step_search", "step_write", "step_verify"];
+const THINKING_STEPS_WEB = ["step_route", "step_search", "step_web", "step_write", "step_verify"];
 
 const state = {
   documents: [],          // GET /api/documents (ready + processing gösterilir)
@@ -45,7 +47,7 @@ const els = {
   collapseBtn: $("collapseBtn"), railExpand: $("railExpand"), railNewChat: $("railNewChat"),
   railUpload: $("railUpload"), railCount: $("railCount"), quota: $("quota"),
   ytForm: $("ytForm"), ytInput: $("ytInput"), ytButton: $("ytButton"), viewerIcon: $("viewerIcon"),
-  webForm: $("webForm"), webInput: $("webInput"), webButton: $("webButton"),
+  webForm: $("webForm"), webInput: $("webInput"), webButton: $("webButton"), webToggle: $("webToggle"),
 };
 
 // Bağlantıyla eklenen kaynak türleri: form, uç nokta ve toast metinleri
@@ -549,6 +551,43 @@ function buildCompactEvidence(evidence) {
   return row;
 }
 
+// Web araması cevabı: belge cevabından ayrı bölüm; kartlar sayfayı yeni sekmede, alıntıyı vurgulayan bağlantıyla açar
+function buildWebSection(data) {
+  const section = el("div", "web-answer");
+  section.appendChild(el("div", "web-answer-head",
+    `<i data-lucide="globe"></i>${t("web_head")} <small>${t("web_head_note")}</small>`));
+  section.appendChild(el("div", "prose", renderMarkdown(data.web_answer)));
+  if (!data.web_evidence.length) return section;
+  const box = el("div", "evidence");
+  box.appendChild(el("div", "evidence-head", `<i data-lucide="quote"></i>${t("web_sources")}`));
+  data.web_evidence.forEach((item, index) => {
+    const url = /^https?:\/\//i.test(item.url || "") ? textFragmentUrl(item.url, item.match_text || item.quote) : null;
+    const card = el("button", "ev-card web");
+    card.type = "button";
+    card.title = t("open_web_page");
+    card.innerHTML = `
+      <span class="ev-num">${index + 1}</span>
+      <div class="ev-quote">“${escapeHtml(item.quote)}”</div>
+      <div class="ev-foot">
+        <span class="ev-source"><i data-lucide="globe"></i><span>${escapeHtml(item.source_title)}</span></span>
+        <span class="ev-page"><i data-lucide="arrow-up-right"></i>${escapeHtml(locationLabel(item))}</span>
+        <span class="ev-verified"><i data-lucide="check"></i>${t("verified")}</span>
+      </div>`;
+    if (url) card.addEventListener("click", () => window.open(url, "_blank", "noopener,noreferrer"));
+    box.appendChild(card);
+    if (url) {
+      const link = el("a", "ev-yt-link");
+      link.href = url;
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      link.textContent = t("web_link");
+      box.appendChild(link);
+    }
+  });
+  section.appendChild(box);
+  return section;
+}
+
 function buildAnswer({ data, previousQuotes }, isLast) {
   const bubble = el("div", "bubble");
   const count = data.evidence.length;
@@ -621,6 +660,11 @@ function buildAnswer({ data, previousQuotes }, isLast) {
     bubble.appendChild(box);
   }
 
+  if (data.web_answer) bubble.appendChild(buildWebSection(data));
+  if (data.web_notice) {
+    bubble.appendChild(el("div", "web-note", `<i data-lucide="info"></i><span>${escapeHtml(data.web_notice)}</span>`));
+  }
+
   if (data.explanation) {
     const explain = el("div", "explain");
     explain.innerHTML = `
@@ -670,7 +714,8 @@ async function sendMessage(rawText, action = null) {
     autoGrow();
   }
   updateSendButton();
-  const pending = startThinking(action === "simplify" ? ["step_simplify"] : THINKING_STEPS);
+  const useWeb = els.webToggle.checked;
+  const pending = startThinking(action === "simplify" ? ["step_simplify"] : (useWeb ? THINKING_STEPS_WEB : THINKING_STEPS));
   icons();
   scrollToBottom();
 
@@ -678,7 +723,7 @@ async function sendMessage(rawText, action = null) {
     const response = await api("/api/chat", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ doc_ids: docIds, message: text, chat_id: state.chatId, action }),
+      body: JSON.stringify({ doc_ids: docIds, message: text, chat_id: state.chatId, action, use_web: useWeb }),
     });
     state.chatId = response.chat_id;
     state.chatDocIds = docIds;
@@ -741,23 +786,33 @@ async function switchLanguage(language) {
   await refreshNotFoundText();
 }
 
-// "Bulunamadı" metnini sunucu yazar: açık sohbet yeniden okunur ve o balonlar güncellenir
+// "Bulunamadı" metnini ve web araması notunu sunucu yazar: açık sohbet yeniden okunur ve o balonlar güncellenir
 async function refreshNotFoundText() {
   const chatId = state.chatId;
   const isFixed = (status, explanation) => status === "not_found" && !explanation;
   const shown = () => state.entries.filter((e) => e.kind === "answer" && isFixed(e.data.status, e.data.explanation));
-  if (!chatId || !shown().length) return;
+  const noted = () => state.entries.filter((e) => e.kind === "answer" && e.data.web_notice);
+  if (!chatId || !(shown().length || noted().length)) return;
   let history;
   try {
     history = await api(`/api/chat/${encodeURIComponent(chatId)}`);
   } catch {
     return;
   }
+  if (chatId !== state.chatId) return;
   const fresh = history.messages.findLast((m) => m.role === "assistant" && isFixed(m.status, m.explanation));
-  if (!fresh || chatId !== state.chatId) return;
-  for (const entry of shown()) {
-    entry.data = { ...entry.data, document_answer: fresh.content };
-    renderEntry(entry);
+  const freshNote = history.messages.findLast((m) => m.role === "assistant" && m.web_notice);
+  if (fresh) {
+    for (const entry of shown()) {
+      entry.data = { ...entry.data, document_answer: fresh.content };
+      renderEntry(entry);
+    }
+  }
+  if (freshNote) {
+    for (const entry of noted()) {
+      entry.data = { ...entry.data, web_notice: freshNote.web_notice };
+      renderEntry(entry);
+    }
   }
   icons();
 }
@@ -867,6 +922,9 @@ async function openChat(chatId) {
         document_answer: message.content,
         explanation: message.explanation,
         evidence: message.evidence,
+        web_answer: message.web_answer,
+        web_evidence: message.web_evidence,
+        web_notice: message.web_notice,
       },
       previousQuotes,
     });
@@ -922,6 +980,8 @@ els.input.addEventListener("keydown", (event) => {
   }
 });
 els.send.addEventListener("click", () => sendMessage());
+els.webToggle.checked = localStorage.getItem(WEB_KEY) === "on";
+els.webToggle.addEventListener("change", () => localStorage.setItem(WEB_KEY, els.webToggle.checked ? "on" : "off"));
 els.newChat.addEventListener("click", newChat);
 els.viewerClose.addEventListener("click", closeViewer);
 document.querySelectorAll("[data-lang]").forEach((button) =>

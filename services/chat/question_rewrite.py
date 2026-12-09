@@ -3,40 +3,43 @@ import logging
 from agents.prompts import format_message_lines, get_question_route_prompt
 from core.config import settings
 from core.errors import ExternalServiceError
-from models.schemas import QuestionRoute
+from models.schemas import BasicQuestionRoute, QuestionRoute
 from services.llm.budget import count_prompt_tokens
 from services.llm.chain import call_llm
 
 logger = logging.getLogger(__name__)
 
 
-def route_question(message: str, recent_messages: list[dict]) -> QuestionRoute:
+def route_question(message: str, recent_messages: list[dict], use_web: bool = False) -> QuestionRoute:
     """
     Sohbetin yeni mesajını son mesajlarla birlikte yardımcı zincire gönderir; modelin verdiği
-    soru türünü (intent), sohbetten bağımsız arama sorusunu (search_query) ve mesajın dilini
-    (language) döndürür. Küçük model hata verirse cevabı bozmamak için mesajı olduğu gibi yeni soru
-    sayar; dil boş (bilinmiyor) kalır.
+    soru türünü (intent), sohbetten bağımsız arama sorusunu (search_query), mesajın dilini
+    (language) ve web araması gerekiyorsa arama sorgusunu (web_query) döndürür. use_web kapalıyken model web_query
+    alanı olmayan şemayla cevap verir (istek web özelliğinden önceki haliyle aynıdır) ve web_query boş kalır. Küçük model hata verirse cevabı bozmamak için mesajı olduğu gibi yeni soru
+    sayar; dil ve web_query boş kalır.
     """
-    messages: list[dict] = _build_route_messages(message, recent_messages)
+    messages: list[dict] = _build_route_messages(message, recent_messages, use_web)
     try:
-        route, _ = call_llm(
+        reply, _ = call_llm(
             "helper",
             messages,
-            QuestionRoute,
+            QuestionRoute if use_web else BasicQuestionRoute,
             max_completion_tokens=settings.ROUTER_MAX_COMPLETION_TOKENS,
             temperature=settings.ROUTER_TEMPERATURE,
         )
+        route: QuestionRoute = QuestionRoute(**{"web_query": "", **reply.model_dump()})
         logger.info(
             f"Soru çözümleme: intent={route.intent}, language={route.language}, "
+            f"web_query={route.web_query[:settings.LOG_QUESTION_MAX_CHARS]!r}, "
             f"search_query={route.search_query[:settings.LOG_QUESTION_MAX_CHARS]!r}"
         )
         return route
     except ExternalServiceError as error:
         logger.warning(f"Soru çözümleme başarısız, normal aramaya geçiliyor: {error!r}")
-        return QuestionRoute(intent="new_question", search_query=message, language="")
+        return QuestionRoute(intent="new_question", search_query=message, language="", web_query="")
 
 
-def _build_route_messages(message: str, recent_messages: list[dict]) -> list[dict]:
+def _build_route_messages(message: str, recent_messages: list[dict], use_web: bool = False) -> list[dict]:
     """
     Soru çözümleme isteğini kurar. ROUTER_MAX_INPUT_TOKENS aşılırsa önceki mesajlar önce kısaltılır,
     sonra çıkarılır; yeni mesaj olduğu gibi kalır.
@@ -46,7 +49,7 @@ def _build_route_messages(message: str, recent_messages: list[dict]) -> list[dic
         lines: list[str] = format_message_lines(recent_messages, max_chars) if max_chars else []
         history: str = "\n".join(lines) or "(none)"
         messages: list[dict] = [
-            {"role": "system", "content": get_question_route_prompt()},
+            {"role": "system", "content": get_question_route_prompt(use_web)},
             {"role": "user", "content": f"RECENT MESSAGES:\n{history}\n\nNEW MESSAGE:\n{message}"},
         ]
         if count_prompt_tokens(messages) <= settings.ROUTER_MAX_INPUT_TOKENS:

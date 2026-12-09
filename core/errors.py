@@ -104,6 +104,12 @@ class WebFetchError(UpstreamError):
         self.params = params
 
 
+class WebSearchError(UpstreamError):
+    """Web araması sonuç vermedi: sağlayıcılar hata verdi, sonuç boş döndü ya da hiçbir sayfa okunamadı."""
+
+    message_key = "web_search_failed"
+
+
 class LLMChainUnavailableError(ServiceBusyError):
     """Zincirdeki hiçbir model kullanılabilir cevap vermedi ya da süre yetmedi."""
 

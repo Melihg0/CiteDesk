@@ -12,7 +12,7 @@ class ChatRequest(BaseModel):
     message: str
     chat_id: Optional[str] = None  # Devam eden sohbetin kimliği; boşsa yeni sohbet açılır
     mode: Literal["general", "legal"] = "general"
-    enable_web_verify: bool = False
+    use_web: bool = False  # Açıksa soru, gerekirse web aramasıyla da cevaplanır (soru metni arama sağlayıcısına gider)
     # Arayüz düğmesinin açık eylemi: "simplify" sohbetin son cevabını daha basit anlatır (arama yapılmaz)
     action: Optional[Literal["simplify"]] = None
 
@@ -29,6 +29,37 @@ class ModelAnswer(BaseModel):
     document_answer: str = Field(
         ...,
         description="Answer based only on evidence, in the requested language. Empty string if evidence is empty."
+    )
+    explanation: str = Field(
+        ...,
+        description="Optional general knowledge that is not in the documents, in the requested language. "
+        "Empty string if not needed."
+    )
+
+
+class WebModelAnswer(BaseModel):
+    """Web arama sonuçları da bağlama girdiğinde cevap şeması; web kullanılmıyorsa ModelAnswer kullanılır."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    # Alan sırası önemli: belge alanları önce, web alanları sonra yazılır; explanation en sonda kalır.
+    evidence: list[str] = Field(
+        ...,
+        description="Verbatim quotes copied character for character from SOURCE CHUNKS that are not marked [WEB]. "
+        "At most 3. Empty list if nothing is related."
+    )
+    document_answer: str = Field(
+        ...,
+        description="Answer based only on evidence, in the requested language. Empty string if evidence is empty."
+    )
+    web_evidence: list[str] = Field(
+        ...,
+        description="Verbatim quotes copied character for character from SOURCE CHUNKS marked [WEB]. "
+        "At most 2. Empty list if no web chunk helps."
+    )
+    web_answer: str = Field(
+        ...,
+        description="Answer based only on web_evidence, in the requested language. Empty string if web_evidence is empty."
     )
     explanation: str = Field(
         ...,
@@ -59,7 +90,9 @@ class SimplifiedAnswer(BaseModel):
         return value
 
 
-class QuestionRoute(BaseModel):
+class BasicQuestionRoute(BaseModel):
+    """Web araması kapalıyken küçük modelin cevabı (web_query alanı yok)."""
+
     model_config = ConfigDict(extra="forbid")
 
     intent: Literal["new_question", "follow_up", "simplify", "document_overview"] = Field(
@@ -73,6 +106,16 @@ class QuestionRoute(BaseModel):
     language: str = Field(
         ...,
         description="English name of the language of the new message, for example Turkish or English."
+    )
+
+
+class QuestionRoute(BasicQuestionRoute):
+    """Soru çözümleme sonucu. Web araması açıkken küçük model bu şemayla cevap verir; kapalıyken web_query boş kalır."""
+
+    # Alan sırası önemli: web kararı, soru türü ve yeniden yazılmış sorudan sonra verilir
+    web_query: str = Field(
+        ...,
+        description="Short web search query when the question needs a web search, otherwise an empty string."
     )
 
 
@@ -115,6 +158,7 @@ class SourceQuote(BaseModel):
     location: int  # PDF → sayfa no, YouTube → saniye, Web → bölüm no (anlamı source_type belirler)
     quote: str
     match_text: str = ""  # chunk'ta eşleşen özgün metin (PDF içi arama); bulanık eşleşmede alıntıdan farklıdır
+    url: str = ""  # yalnızca web araması sonuçlarında: kaynak sayfanın adresi (doc_id boştur)
 
 
 class ChatResponse(BaseModel):
@@ -123,6 +167,10 @@ class ChatResponse(BaseModel):
     document_answer: str
     explanation: str
     evidence: list[SourceQuote]
+    # Web araması açıkken: belgeden ayrı web cevabı ve sayfa alıntıları; arama yapılamadıysa kullanıcıya not
+    web_answer: str = ""
+    web_evidence: list[SourceQuote] = []
+    web_notice: str = ""
 
 
 class ChatListItem(BaseModel):
@@ -139,6 +187,9 @@ class ChatHistoryMessage(BaseModel):
     status: Optional[Literal["found", "not_found", "summary"]] = None  # yalnızca asistan mesajında
     explanation: str = ""
     evidence: list[SourceQuote] = []
+    web_answer: str = ""
+    web_evidence: list[SourceQuote] = []
+    web_notice: str = ""
 
 
 class ChatHistoryResponse(BaseModel):

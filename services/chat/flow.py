@@ -17,15 +17,22 @@ from db.chats import (
     save_chat_exchange,
 )
 from db.documents import get_documents_by_ids
-from models.schemas import ChatRequest, ChatResponse, ModelAnswer, QuestionRoute
+from models.schemas import ChatRequest, ChatResponse, ModelAnswer, QuestionRoute, SourceQuote, WebModelAnswer
 from services.chat.conversation_summary import schedule_summary
 from services.chat.document_summary import build_overview_response
 from services.chat.prompt_builder import fit_chat_prompt
 from services.chat.question_rewrite import build_search_text, get_previous_chunks, route_question
-from services.chat.quote_check import add_not_found_text, build_chat_response, check_quotes
+from services.chat.quote_check import (
+    GeneratedAnswer,
+    add_not_found_text,
+    build_chat_response,
+    check_quotes,
+    get_web_notice,
+)
 from services.chat.simplify import find_simplifiable, simplify_answer
 from services.llm.chain import call_llm
 from services.vector.retrieval import retrieve_relevant_chunks
+from services.web_search.research import WebResearch, research_web
 
 logger = logging.getLogger(__name__)
 
@@ -65,7 +72,8 @@ def answer_chat(request: ChatRequest, session_id: str, documents: list[dict], ui
     """
     Kontrolleri geçmiş isteği cevaplar. Sadeleştirme isteğinde soru çözümleme ve arama yapılmaz, son cevap
     yeniden anlatılır. Diğer mesajlarda önce küçük model mesajın türünü belirler; "document_overview"
-    ise belgelerin hazır ön özeti gösterilir, değilse chunk'lardan cevap üretilir. Cevap modeline hafıza olarak
+    ise belgelerin hazır ön özeti gösterilir, değilse chunk'lardan (ve web araması açık ve gerekliyse web sayfalarından)
+    cevap üretilir. Cevap modeline hafıza olarak
     eski konuşmanın özeti ve özetlenmemiş son mesajlar gider; soru çözümleme yalnızca son mesajları görür.
     Cevap hazır olunca soru-cevap kaydedilir (hata olursa hiçbir şey kaydedilmez) ve özet arka plana verilir.
     ui_language yalnızca sabit "bulunamadı" metninin dilidir; cevabın dili sorudan gelir.
@@ -77,30 +85,33 @@ def answer_chat(request: ChatRequest, session_id: str, documents: list[dict], ui
     logger.info(f"Sohbet hafızası: özet {'var' if summary else 'yok'}, {len(history)} ham mesaj")
 
     previous: tuple[str, dict] | None = find_simplifiable(history)
-    response: ChatResponse | None = None
-    verified: list[dict] = []
-    model: str | None = None  # cevabı yazan model; hazır özette ve boş aramada yoktur
+    answer: GeneratedAnswer | None = None
     language: str  # cevabın dili (İngilizce adı); soru çözümleme belirleyemediyse boş
     if request.action == "simplify":
         if previous is None:  # kontrolden sonra sohbete başka bir cevap yazılmış
             raise InvalidInputError("nothing_to_simplify")
         language = previous[1]["references"].get("language", "")
-        response, verified, model = simplify_answer(*previous, request.doc_ids, language)
+        answer = simplify_answer(*previous, request.doc_ids, language)
     else:
-        route: QuestionRoute = route_question(request.message, history[-settings.CHAT_MEMORY_KEEP_MESSAGES:])
+        route: QuestionRoute = route_question(
+            request.message, history[-settings.CHAT_MEMORY_KEEP_MESSAGES:], use_web=request.use_web
+        )
         language = route.language
         if route.intent == "simplify":
             # Hazır özetin chunk'ı yok: aramaya düşmek yerine özetin kendisi sadeleştirilir. Diğer cevaplarda
             # istek, önceki chunk'larla cevaplanan bir devam sorusudur
             if previous and previous[1]["references"]["status"] == "summary":
-                response, verified, model = simplify_answer(*previous, request.doc_ids, language)
+                answer = simplify_answer(*previous, request.doc_ids, language)
             else:
                 route = route.model_copy(update={"intent": "follow_up"})
         elif route.intent == "document_overview":
-            response = build_overview_response(documents, language)
-        if response is None:
-            response, verified, model = _answer_from_chunks(request, documents, route, history, summary)
+            overview: ChatResponse | None = build_overview_response(documents, language)
+            if overview is not None:
+                answer = GeneratedAnswer(overview, [], [], None, "")
+        if answer is None:
+            answer = _answer_from_chunks(request, documents, route, history, summary)
 
+    response: ChatResponse = answer.response
     response.chat_id = chat_id
     # Cevap üretilirken silinen sohbet kayıtla geri gelmesin
     if request.chat_id and get_chat(chat_id, session_id) is None:
@@ -113,30 +124,42 @@ def answer_chat(request: ChatRequest, session_id: str, documents: list[dict], ui
         user_message=request.message,
         assistant_content=response.document_answer,
         references={
-            **({"model": model} if model else {}),  # yalnızca kayıtta; kullanıcıya dönmez
+            **({"model": answer.model} if answer.model else {}),  # yalnızca kayıtta; kullanıcıya dönmez
             "status": response.status,
             "language": language,  # sadeleştirme aynı dilde yazabilsin
             "explanation": response.explanation,
-            "evidence": [
-                {**quote.model_dump(), "chunk_text": item["chunk_text"]}
-                for quote, item in zip(response.evidence, verified)
-            ],
+            "evidence": _evidence_records(response.evidence, answer.verified),
+            **({"web_status": answer.web_status} if answer.web_status else {}),
+            **(
+                {
+                    "web_answer": response.web_answer,
+                    "web_evidence": _evidence_records(response.web_evidence, answer.web_verified),
+                }
+                if response.web_answer else {}
+            ),
         },
     )
     schedule_summary(chat_id, len(history) + 2)   # az önce kaydedilen soru ve cevap dahil
     response.document_answer = add_not_found_text(
         response.status, response.document_answer, response.explanation, ui_language
     )
+    response.web_notice = get_web_notice(answer.web_status, ui_language)
     return response
+
+
+def _evidence_records(quotes: list[SourceQuote], verified: list[dict]) -> list[dict]:
+    """Kayıtta saklanacak kanıtlar: kullanıcıya giden alıntı alanları ve yalnızca kayıtta duran chunk metni."""
+    return [{**quote.model_dump(), "chunk_text": item["chunk_text"]} for quote, item in zip(quotes, verified)]
 
 
 def _answer_from_chunks(
     request: ChatRequest, documents: list[dict], route: QuestionRoute, history: list[dict], summary: str
-) -> tuple[ChatResponse, list[dict], str | None]:
+) -> GeneratedAnswer:
     """
-    "follow_up" ise önceki cevabın chunk'larını kullanır, değilse (ya da yoksa) belgelerde arar.
-    Devam sorusu önceki chunk'larla cevapsız kalırsa ve süre uygunsa belgede bir kez aranır. Cevabı,
-    doğrulanan alıntıları ve cevabı yazan modeli döndürür.
+    "follow_up" ise önceki cevabın chunk'larını kullanır, değilse (ya da yoksa) belgelerde arar. Web araması
+    açıksa ve soru çözümleme arama gerekli bulduysa web sayfaları da bağlama girer (web araması başarısız olursa
+    cevap yalnızca belgelerden verilir). Devam sorusu önceki chunk'larla cevapsız kalırsa ve süre uygunsa belgede
+    bir kez aranır. Cevabı, doğrulanan alıntıları ve cevabı yazan modeli döndürür.
     """
     is_follow_up: bool = route.intent == "follow_up"
     previous_question: str | None = (
@@ -156,53 +179,91 @@ def _answer_from_chunks(
     used_previous_chunks: bool = bool(chunks)
     if not chunks:
         chunks = retrieve_relevant_chunks(search_text, documents)
+    web, web_status = _research_web(request, route)
+    if web is not None:
+        chunks = chunks[:settings.WEB_DOC_CHUNKS]   # web parçaları da aynı giriş bütçesine girer
 
-    model: str | None = None
-    if chunks:
-        response, verified, model = generate_answer(chunks, documents, question, history, route.language, summary)
+    if chunks or web is not None:
+        answer: GeneratedAnswer = generate_answer(
+            chunks, documents, question, history, route.language, summary, web
+        )
     else:
-        response = ChatResponse(status="not_found", document_answer="", explanation="", evidence=[])
-        verified = []
+        answer = GeneratedAnswer(
+            ChatResponse(status="not_found", document_answer="", explanation="", evidence=[]), [], [], None, web_status
+        )
 
     # Devam sorusu önceki chunk'larla cevapsız kaldıysa belgede bir kez aranır; olmazsa ilk cevap korunur
     if (
-        used_previous_chunks and response.status == "not_found"
+        used_previous_chunks and answer.response.status == "not_found"
         and elapsed_seconds() < settings.CHAT_OPTIONAL_STEP_CUTOFF_SECONDS
     ):
         logger.info("Devam sorusu cevapsız kaldı, belgede aranıyor")
         try:
             new_chunks: list[dict] = retrieve_relevant_chunks(search_text, documents)
             if new_chunks:
-                retry_response, retry_verified, retry_model = generate_answer(
-                    new_chunks, documents, question, history, route.language, summary
+                retry: GeneratedAnswer = generate_answer(
+                    new_chunks[:settings.WEB_DOC_CHUNKS] if web is not None else new_chunks,
+                    documents, question, history, route.language, summary, web,
                 )
-                if retry_response.status == "found":
-                    response, verified, model = retry_response, retry_verified, retry_model
+                if retry.response.status == "found":
+                    answer = retry
         except ExternalServiceError as error:
             logger.warning(f"Yedek arama başarısız, ilk cevap dönülüyor: {error!r}")
 
-    return response, verified, model
+    return answer._replace(web_status=web_status) if web is None else answer
+
+
+def _research_web(request: ChatRequest, route: QuestionRoute) -> tuple[WebResearch | None, str]:
+    """
+    Web araması açıksa (use_web) ve soru çözümleme arama sorgusu verdiyse web'de arar. Web araması isteğe
+    bağlı adımdır: hata ya da süre yetersizliğinde (None, "unavailable") döner ve cevap yalnızca belgelerden verilir.
+    Aranmadıysa (None, ""), arandıysa (sonuç, "used") döndürür.
+    """
+    if not (request.use_web and route.web_query):
+        return None, ""
+    try:
+        return research_web(route.web_query, request.message), "used"
+    except ExternalServiceError as error:
+        logger.warning(f"Web araması yapılamadı, cevap yalnızca belgelerden verilecek: {error!r}")
+        return None, "unavailable"
 
 
 def generate_answer(
     chunks: list[dict], documents: list[dict], question: str, history: list[dict], language: str,
-    summary: str = "",
-) -> tuple[ChatResponse, list[dict], str]:
+    summary: str = "", web: WebResearch | None = None,
+) -> GeneratedAnswer:
     """
     Chunk'ları, soruyu ve hafızayı (son mesajlar ve eski konuşmanın özeti) cevap zincirine gönderir
-    (cevap language dilinde), alıntıları modele giden chunk'larda doğrular. Cevabı, doğrulanan alıntıları
-    ve cevabı yazan modeli döndürür.
+    (cevap language dilinde). web verilirse sayfa parçaları chunk'ların arkasına [WEB] işaretiyle eklenir ve cevap
+    ayrıca web_evidence ve web_answer alanlarını taşır. Belge alıntıları modele giden belge chunk'larında, web alıntıları
+    modele giden sayfa parçalarının tam metninde doğrulanır.
     """
+    web_chunks: list[dict] = web.chunks if web is not None else []
     messages, sent_chunks = fit_chat_prompt(
-        get_chat_system_prompt(language), chunks, documents, question, history,
+        get_chat_system_prompt(language, with_web=web is not None),
+        chunks + web_chunks,
+        documents + (web.documents if web is not None else []),
+        question, history,
         format_conversation_summary(summary),
     )
     model_answer, model = call_llm(
         "answer",
         messages,
-        ModelAnswer,
+        WebModelAnswer if web is not None else ModelAnswer,
         max_completion_tokens=settings.RAG_CHAT_MAX_COMPLETION_TOKENS,
         temperature=settings.RAG_CHAT_TEMPERATURE,
     )
-    verified: list[dict] = check_quotes(model_answer.evidence, sent_chunks, documents)
-    return build_chat_response(model_answer, verified), verified, model
+    web_ids: set[str] = {chunk["doc_id"] for chunk in web_chunks}
+    verified: list[dict] = check_quotes(
+        model_answer.evidence, [chunk for chunk in sent_chunks if chunk["doc_id"] not in web_ids], documents
+    )
+    web_verified: list[dict] = (
+        check_quotes(
+            model_answer.web_evidence, [chunk for chunk in sent_chunks if chunk["doc_id"] in web_ids],
+            web.documents, settings.WEB_QUOTE_MAX_COUNT,
+        )
+        if web is not None else []
+    )
+    return GeneratedAnswer(
+        build_chat_response(model_answer, verified, web_verified), verified, web_verified, model, "used" if web is not None else ""
+    )

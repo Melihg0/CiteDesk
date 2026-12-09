@@ -72,6 +72,14 @@ MESSAGES: dict[str, dict[str, str]] = {
         "tr": "Belgede bu soruyu doğrudan cevaplayan bir bölüm bulamadım.",
         "en": "I could not find a passage in the document that answers this question directly.",
     },
+    "web_search_failed": {
+        "tr": "Web araması yapılamadı, lütfen tekrar deneyin.",
+        "en": "The web search could not be completed, please try again.",
+    },
+    "web_search_unavailable": {
+        "tr": "Web araması şu an yapılamadı; cevap yalnızca belgelere dayanıyor.",
+        "en": "The web search could not be done right now; this answer is based on the documents only.",
+    },
     "unknown_source": {
         "tr": "Bilinmeyen Kaynak",
         "en": "Unknown Source",

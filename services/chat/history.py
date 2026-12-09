@@ -5,7 +5,7 @@ from core.config import settings
 from core.errors import NotFoundError
 from db.chats import delete_chat_record, get_chat, get_recent_messages, list_chats
 from models.schemas import ChatHistoryMessage, ChatHistoryResponse, ChatListItem
-from services.chat.quote_check import add_not_found_text
+from services.chat.quote_check import add_not_found_text, get_web_notice
 
 
 def get_chat_list(session_id: str) -> list[ChatListItem]:
@@ -45,6 +45,9 @@ def get_chat_history(chat_id: str, session_id: str, language: str) -> ChatHistor
                 status=message["references"].get("status"),
                 explanation=message["references"].get("explanation", ""),
                 evidence=message["references"].get("evidence", []),
+                web_answer=message["references"].get("web_answer", ""),
+                web_evidence=message["references"].get("web_evidence", []),
+                web_notice=get_web_notice(message["references"].get("web_status"), language),
             )
             for message in get_recent_messages(chat_id, settings.CHAT_HISTORY_MAX_MESSAGES)
         ],

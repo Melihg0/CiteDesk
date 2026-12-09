@@ -166,6 +166,21 @@ class Settings:
     # is_global'in yanlışlıkla genel saydığı ama sunucudan erişilebilen aralıklar: Azure sanal ağ servisi, NAT64
     WEB_BLOCKED_NETWORKS: tuple[str, ...] = ("168.63.129.16/32", "64:ff9b::/96", "64:ff9b:1::/48")
     WEB_BLOCKED_HOST_SUFFIXES: tuple[str, ...] = (".localhost", ".local", ".internal", ".localdomain", ".home.arpa")
+    # Web araması (services/web_search/): ddgs birincil, TAVILY_API_KEY varsa Tavily yedek. Sayfalar Faz 8'in güvenli
+    # getiricisiyle açılır; modele sayfa başına soruyla en çok örtüşen bir parça gider, alıntılar tam sayfa metninde doğrulanır
+    TAVILY_API_KEY = os.getenv("TAVILY_API_KEY")
+    WEB_SEARCH_MAX_RESULTS: int = 5                 # sağlayıcıdan istenen sonuç (YouTube ve yinelenenler atıldıktan sonra ilk 3 açılır)
+    WEB_SEARCH_TIMEOUT_SECONDS: int = 8             # tek sağlayıcının arama süresi
+    WEB_SEARCH_BACKEND: str = "yahoo"               # ddgs motoru: brave göreli yönlendirme adresi, duckduckgo/mojeek sonuçsuz dönüyor, çoklu listede biri hata verirse hepsi düşüyor
+    WEB_SEARCH_DDGS_ATTEMPTS: int = 2               # ddgs aralıklı hata verir (ölçüm: 8 denemenin 3'ü); hata olursa kaç kez denensin
+    WEB_SEARCH_REGION: str = "wt-wt"                # ddgs: bölgesiz
+    WEB_PAGES_TO_OPEN: int = 3                      # açılan sayfa sayısı
+    WEB_PAGE_FETCH_TIMEOUT_SECONDS: int = 8         # bir sayfanın getirme süresi (sayfalar paralel açılır)
+    WEB_PAGES_WAIT_SECONDS: int = 10                # üç sayfayı beklemenin üst sınırı; takılan sayfa bırakılır
+    WEB_EXCERPT_CHARS: int = 1200                   # sayfa başına modele giden parça
+    WEB_EXCERPT_MIN_WORD_CHARS: int = 4             # soru kelimelerinde en kısa kelime (örtüşme puanı için)
+    WEB_QUOTE_MAX_COUNT: int = 2                    # kullanıcıya gösterilen en fazla doğrulanmış web alıntısı
+    WEB_DOC_CHUNKS: int = 3                         # web araması varken cevaba giren belge chunk'ı (giriş bütçesi için)
     # Database and file paths
     SQLITE_DB_PATH: str = os.path.join("db", "citedesk.db")
     UPLOAD_DIR: str = "uploads"

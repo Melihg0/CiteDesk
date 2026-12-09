@@ -1,6 +1,7 @@
 """
 "Daha basit anlat": sohbetin son cevabını arama ve yeni alıntı olmadan sade dille yeniden anlatır. Kanıt kartları
-önceki cevaptan kopyalanır; durum ("found" ya da "summary") aynı kalır.
+önceki cevaptan kopyalanır; durum ("found" ya da "summary") aynı kalır. Önceki cevapta web cevabı varsa o da
+kanıtlarıyla birlikte olduğu gibi kopyalanır (yalnızca belge cevabı sadeleştirilir).
 """
 import logging
 
@@ -8,6 +9,7 @@ from agents.prompts import format_simplify_request, get_simplify_prompt
 from core.config import settings
 from models.schemas import ChatResponse, SimplifiedAnswer, SourceQuote
 from services.llm.budget import count_prompt_tokens
+from services.chat.quote_check import GeneratedAnswer
 from services.llm.chain import call_llm
 
 logger = logging.getLogger(__name__)
@@ -48,15 +50,16 @@ def build_simplify_messages(question: str, answer: dict, passages: list[str], la
         passages = passages[:-1]
 
 
-def simplify_answer(
-    question: str, answer: dict, doc_ids: list[str], language: str
-) -> tuple[ChatResponse, list[dict], str]:
+def simplify_answer(question: str, answer: dict, doc_ids: list[str], language: str) -> GeneratedAnswer:
     """
     find_simplifiable'ın bulduğu cevabı cevap zincirine language dilinde yeniden anlattırır. Modele yalnızca
     seçili belgelerin (doc_ids) kanıt parçaları gider: silinen ya da seçimden çıkarılan belgenin metni yeniden gönderilmez.
-    Cevabı, kopyalanan kanıt kayıtlarını (chunk_text dahil) ve cevabı yazan modeli döndürür.
+    Cevabı, kopyalanan kanıt kayıtlarını (chunk_text dahil; web kanıtları da), cevabı yazan modeli ve önceki cevabın
+    web durumunu döndürür.
     """
-    evidence: list[dict] = answer["references"].get("evidence", [])
+    references: dict = answer["references"]
+    evidence: list[dict] = references.get("evidence", [])
+    web_evidence: list[dict] = references.get("web_evidence", [])
     passages: list[str] = list(dict.fromkeys(item["chunk_text"] for item in evidence if item["doc_id"] in doc_ids))
     result, model = call_llm(
         "answer",
@@ -66,9 +69,11 @@ def simplify_answer(
         temperature=settings.SIMPLIFY_TEMPERATURE,
     )
     response = ChatResponse(
-        status=answer["references"]["status"],
+        status=references["status"],
         document_answer=result.document_answer,
         explanation=result.explanation,
         evidence=[SourceQuote.model_validate(item) for item in evidence],
+        web_answer=references.get("web_answer", ""),
+        web_evidence=[SourceQuote.model_validate(item) for item in web_evidence],
     )
-    return response, evidence, model
+    return GeneratedAnswer(response, evidence, web_evidence, model, references.get("web_status", ""))
