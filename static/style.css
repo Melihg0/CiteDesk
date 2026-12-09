@@ -145,6 +145,7 @@ svg.lucide { width: 18px; height: 18px; stroke-width: 1.9; flex-shrink: 0; }
 .yt-add input:focus { outline: none; border-color: var(--accent-2); }
 .yt-add .btn { padding: 8px 12px; font-size: 13px; }
 .yt-add.busy { pointer-events: none; opacity: .7; }
+.yt-add + .yt-add { margin-top: 0; }
 .yt-hint { flex-basis: 100%; padding: 0 2px; font-size: 11px; color: var(--muted); }
 
 /* Veri bildirimi: yükleme alanının altında */

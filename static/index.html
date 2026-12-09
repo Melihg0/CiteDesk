@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Source+Serif+4:ital,wght@0,400;0,600;1,400&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/static/style.css?v=9">
+  <link rel="stylesheet" href="/static/style.css?v=10">
 </head>
 <body>
   <div class="app" id="app">
@@ -51,8 +51,13 @@
       </label>
       <form class="yt-add" id="ytForm" autocomplete="off">
         <input type="text" id="ytInput" inputmode="url" maxlength="2000" placeholder="YouTube bağlantısı yapıştırın" data-i18n-placeholder="youtube_placeholder">
-        <button class="btn btn-ghost" id="ytButton" type="submit"><i data-lucide="circle-play"></i> <span data-i18n="youtube_add">Ekle</span></button>
+        <button class="btn btn-ghost" id="ytButton" type="submit"><i data-lucide="circle-play"></i> <span data-i18n="link_add">Ekle</span></button>
         <span class="yt-hint" data-i18n="youtube_hint">En fazla 180 dk · altyazısız videoda 30 dk</span>
+      </form>
+      <form class="yt-add" id="webForm" autocomplete="off">
+        <input type="text" id="webInput" inputmode="url" maxlength="2000" placeholder="Web sayfası adresi yapıştırın" data-i18n-placeholder="web_placeholder">
+        <button class="btn btn-ghost" id="webButton" type="submit"><i data-lucide="globe"></i> <span data-i18n="link_add">Ekle</span></button>
+        <span class="yt-hint" data-i18n="web_hint">Yalnızca HTML sayfaları · JavaScript ile oluşan sayfalar desteklenmez</span>
       </form>
       <p class="data-notice" data-i18n="data_notice">Belgeleriniz yapay zeka ile işlenir ve 24 saat sonra silinir.</p>
 
@@ -130,8 +135,8 @@
   <div class="toasts" id="toasts"></div>
 
   <script src="https://unpkg.com/lucide@1.84.0/dist/umd/lucide.min.js"></script>
-  <script src="/static/i18n.js?v=3"></script>
-  <script src="/static/viewer.js?v=2"></script>
-  <script src="/static/app.js?v=9"></script>
+  <script src="/static/i18n.js?v=4"></script>
+  <script src="/static/viewer.js?v=3"></script>
+  <script src="/static/app.js?v=10"></script>
 </body>
 </html>

@@ -45,6 +45,15 @@ const els = {
   collapseBtn: $("collapseBtn"), railExpand: $("railExpand"), railNewChat: $("railNewChat"),
   railUpload: $("railUpload"), railCount: $("railCount"), quota: $("quota"),
   ytForm: $("ytForm"), ytInput: $("ytInput"), ytButton: $("ytButton"), viewerIcon: $("viewerIcon"),
+  webForm: $("webForm"), webInput: $("webInput"), webButton: $("webButton"),
+};
+
+// Bağlantıyla eklenen kaynak türleri: form, uç nokta ve toast metinleri
+const LINK_SOURCES = {
+  youtube: { endpoint: "/api/documents/upload-youtube", form: els.ytForm, input: els.ytInput, button: els.ytButton,
+             startedKey: "youtube_started", alreadyKey: "youtube_already" },
+  web: { endpoint: "/api/documents/upload-web", form: els.webForm, input: els.webInput, button: els.webButton,
+         startedKey: "web_started", alreadyKey: "web_already" },
 };
 
 // ---------- Yardımcılar ----------
@@ -111,6 +120,31 @@ function watchUrl(videoId, seconds) {
 
 function findDocument(docId) {
   return state.documents.find((d) => d.doc_id === docId);
+}
+
+// Kaynak sayfada alıntıyı vurgulayan metin parçası bağlantısı (#:~:text=). Kısa eşleşmede metnin tamamı, uzunda
+// başı ve sonu (textStart,textEnd) kullanılır; tarayıcı destekmiyorsa sayfa vurgusuz açılır. encodeURIComponent
+// "-" karakterini kodlamaz, ama metin parçası sözdiziminde anlamı var: ayrıca kodlanır
+const FRAGMENT_EDGE_WORDS = 4;
+function textFragmentUrl(sourceUrl, text) {
+  const words = (text || "").split(/\s+/).filter(Boolean);
+  if (!words.length) return sourceUrl;
+  const trim = (word) => word.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "");
+  const part = (list) => {
+    const edge = [...list];
+    edge[0] = trim(edge[0]);
+    edge[edge.length - 1] = trim(edge[edge.length - 1]);
+    return encodeURIComponent(edge.join(" ").trim()).replace(/-/g, "%2D");
+  };
+  const parts = words.length <= FRAGMENT_EDGE_WORDS * 2
+    ? [part(words)]
+    : [part(words.slice(0, FRAGMENT_EDGE_WORDS)), part(words.slice(-FRAGMENT_EDGE_WORDS))];
+  return parts.every(Boolean) ? `${sourceUrl}#:~:text=${parts.join(",")}` : sourceUrl;
+}
+
+// Web belgesinin adresi yalnızca http(s) ise bağlantı olarak kullanılır
+function webSourceUrl(doc) {
+  return doc && doc.source_url && /^https?:\/\//i.test(doc.source_url) ? doc.source_url : null;
 }
 
 function locationLabel(item) {
@@ -259,8 +293,9 @@ function renderDocuments() {
     const processing = doc.status === "processing";
     const selected = state.selected.has(doc.doc_id);
     const video = doc.source_type === "youtube";
+    const web = doc.source_type === "web";
     const sub = processing
-      ? t(video ? "doc_processing_video" : "doc_processing")
+      ? t(video ? "doc_processing_video" : web ? "doc_processing_web" : "doc_processing")
       : [doc.page_count && plural("pages", doc.page_count), doc.chunk_count && plural("chunks", doc.chunk_count)]
         .filter(Boolean).join(" · ");
     const li = el("li", `doc${selected ? " selected" : ""}${processing ? " processing" : ""}`);
@@ -270,7 +305,7 @@ function renderDocuments() {
         <div class="doc-title" title="${escapeHtml(doc.title)}">${escapeHtml(doc.title)}</div>
         <div class="doc-sub">${escapeHtml(sub)}</div>
       </div>
-      ${processing ? "" : `<button class="doc-open" type="button" title="${t(video ? "doc_open_video" : "doc_open")}"><i data-lucide="eye"></i></button>
+      ${processing ? "" : `<button class="doc-open" type="button" title="${t(video ? "doc_open_video" : web ? "doc_open_web" : "doc_open")}"><i data-lucide="eye"></i></button>
       <button class="doc-open row-delete" type="button" title="${t("doc_delete")}"><i data-lucide="trash-2"></i></button>`}`;
     if (!processing) {
       li.addEventListener("click", () => toggleDocument(doc.doc_id));
@@ -314,7 +349,7 @@ function renderSelection() {
   const deleted = state.chatDocIds.filter((id) => !documentExists(id)).length;
   const deletedChips = `<span class="chip gone"><i data-lucide="file-x"></i><span>${t("doc_gone")}</span></span>`.repeat(deleted);
   els.chips.innerHTML = deletedChips + (docs.length
-    ? docs.map((d) => `<span class="chip"><i data-lucide="${d.source_type === "youtube" ? "circle-play" : "file-text"}"></i><span>${escapeHtml(d.title)}</span></span>`).join("")
+    ? docs.map((d) => `<span class="chip"><i data-lucide="${sourceIcon(d.source_type)}"></i><span>${escapeHtml(d.title)}</span></span>`).join("")
     : `<span class="chips-empty">${t(deleted ? "pick_to_continue" : "pick_to_ask")}</span>`);
   els.input.placeholder = docs.length
     ? (docs.length === 1 ? t("placeholder_one") : t("placeholder_many", { count: docs.length }))
@@ -322,6 +357,10 @@ function renderSelection() {
   els.composerBox.classList.toggle("disabled", !docs.length);
   if (!state.hasMessages) renderEmptyState();
   updateSendButton();
+}
+
+function sourceIcon(sourceType) {
+  return { youtube: "circle-play", web: "globe" }[sourceType] || "file-text";
 }
 
 // ---------- Yükleme ----------
@@ -362,39 +401,39 @@ function setUploading(busy) {
   title.textContent = t(title.dataset.i18n);
 }
 
-// YouTube bağlantısı ekler; adres sunucuda kontrol edilir, metin arka planda getirilir
-async function addYoutube(event) {
+// Bağlantıyla kaynak ekler (YouTube ya da web): adres sunucuda kontrol edilir, metin arka planda getirilir
+async function addLink(event, source) {
   event.preventDefault();
-  const url = els.ytInput.value.trim();
+  const url = source.input.value.trim();
   if (!url) return;
-  setYoutubeBusy(true);
+  setLinkBusy(source, true);
   try {
-    const result = await api("/api/documents/upload-youtube", {
+    const result = await api(source.endpoint, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ url }),
     });
-    els.ytInput.value = "";
+    source.input.value = "";
     if (result.already_added) {
-      toast("info", t("youtube_already"), result.title);
+      toast("info", t(source.alreadyKey), result.title);
       if (result.status === "ready" && state.selected.size < MAX_DOCS) state.selected.add(result.doc_id);
     } else {
       state.statusById[result.doc_id] = "processing";
-      toast("info", t("youtube_started"), result.title);
+      toast("info", t(source.startedKey), result.title);
     }
     await loadDocuments();
   } catch (error) {
     toast("error", t("upload_failed"), error.message);
   } finally {
     loadSession();
-    setYoutubeBusy(false);
+    setLinkBusy(source, false);
   }
 }
 
-function setYoutubeBusy(busy) {
-  const label = els.ytButton.querySelector("span");
-  els.ytForm.classList.toggle("busy", busy);
-  label.dataset.i18n = busy ? "youtube_adding" : "youtube_add";
+function setLinkBusy(source, busy) {
+  const label = source.button.querySelector("span");
+  source.form.classList.toggle("busy", busy);
+  label.dataset.i18n = busy ? "link_adding" : "link_add";
   label.textContent = t(label.dataset.i18n);
 }
 
@@ -541,12 +580,12 @@ function buildAnswer({ data, previousQuotes }, isLast) {
       const card = el("button", "ev-card");
       card.type = "button";
       card.dataset.docId = item.doc_id;
-      card.title = t(item.source_type === "youtube" ? "open_moment" : "open_page");
+      card.title = t({ youtube: "open_moment", web: "open_web_section" }[item.source_type] || "open_page");
       card.innerHTML = `
         <span class="ev-num">${index + 1}</span>
         <div class="ev-quote">“${escapeHtml(item.quote)}”</div>
         <div class="ev-foot">
-          <span class="ev-source"><i data-lucide="file-text"></i><span>${escapeHtml(item.source_title)}</span></span>
+          <span class="ev-source"><i data-lucide="${sourceIcon(item.source_type)}"></i><span>${escapeHtml(item.source_title)}</span></span>
           <span class="ev-page"><i data-lucide="arrow-up-right"></i>${escapeHtml(locationLabel(item))}</span>
           <span class="ev-gone"><i data-lucide="file-x"></i>${t("doc_gone")}</span>
           <span class="ev-verified"><i data-lucide="check"></i>${t("verified")}</span>
@@ -560,6 +599,7 @@ function buildAnswer({ data, previousQuotes }, isLast) {
       });
       box.appendChild(card);
       const video = item.source_type === "youtube" ? findDocument(item.doc_id) : null;
+      const page = item.source_type === "web" ? webSourceUrl(findDocument(item.doc_id)) : null;
       if (video && video.video_id) {   // gömülü oynatıcı açılmasa da çalışan bağlantı
         const link = el("a", "ev-yt-link");
         link.href = watchUrl(video.video_id, item.location);
@@ -567,6 +607,14 @@ function buildAnswer({ data, previousQuotes }, isLast) {
         link.rel = "noopener";
         link.dataset.docId = item.doc_id;
         link.textContent = t("youtube_link", { time: formatTime(item.location) });
+        box.appendChild(link);
+      } else if (page) {               // web sayfası panelde değil yeni sekmede açılır
+        const link = el("a", "ev-yt-link");
+        link.href = textFragmentUrl(page, item.match_text || item.quote);
+        link.target = "_blank";
+        link.rel = "noopener noreferrer";
+        link.dataset.docId = item.doc_id;
+        link.textContent = t("web_link");
         box.appendChild(link);
       }
     });
@@ -886,7 +934,8 @@ els.railExpand.addEventListener("click", toggleSidebar);
 els.railNewChat.addEventListener("click", newChat);
 els.railUpload.addEventListener("click", () => els.fileInput.click());
 els.fileInput.addEventListener("change", () => uploadFile(els.fileInput.files[0]));
-els.ytForm.addEventListener("submit", addYoutube);
+els.ytForm.addEventListener("submit", (event) => addLink(event, LINK_SOURCES.youtube));
+els.webForm.addEventListener("submit", (event) => addLink(event, LINK_SOURCES.web));
 
 ["dragenter", "dragover"].forEach((type) => els.dropzone.addEventListener(type, (event) => {
   event.preventDefault();

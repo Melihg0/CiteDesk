@@ -27,6 +27,11 @@ function openViewer(docId, title, page, searchText = "") {
     return;
   }
   const doc = findDocument(docId);
+  if (doc && doc.source_type === "web") {   // çoğu site çerçeveye alınmayı reddeder: sayfa yeni sekmede açılır
+    const url = webSourceUrl(doc);
+    if (url) window.open(textFragmentUrl(url, searchText), "_blank", "noopener,noreferrer");
+    return;
+  }
   if (doc && doc.source_type === "youtube" && doc.video_id) {
     openVideo(doc, title, page);
     return;
