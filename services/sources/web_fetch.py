@@ -21,10 +21,23 @@ from core.errors import InvalidInputError, WebFetchError
 logger = logging.getLogger(__name__)
 
 HTML_CONTENT_TYPES: tuple[str, ...] = ("text/html", "application/xhtml+xml")
+# Kabul edilen sıkıştırma biçimleri. br ve zstd reddedilir: httpx bunları sınırsız açar, tek ağ parçası gigabaytlara
+# kabarabilir (kurulu zstandard httpx'e kendiliğinden eklenir). gzip/deflate parça başına en fazla ~1000 kat açılır
+# (~66 MB), bunun üstü 5 MB sayacına takılır
+ALLOWED_CONTENT_ENCODINGS: tuple[str, ...] = ("", "identity", "gzip", "deflate")
 REDIRECT_STATUSES: tuple[int, ...] = (301, 302, 303, 307, 308)
 _BLOCKED_NETWORKS = tuple(ipaddress.ip_network(network) for network in settings.WEB_BLOCKED_NETWORKS)
 _FORBIDDEN_URL_CHARS = re.compile(r"[\s\x00-\x1f\x7f]")
 _NUMERIC_HOST = re.compile(r"[0-9a-fA-FxX.]+")   # inet_aton'un kabul ettiği ondalık/sekizlik/onaltılık yazımlar
+
+
+class _ShortenHttpxUrl(logging.Filter):
+    """httpx her isteği ve yönlendirme adımını tam adresiyle INFO'ya yazar; kullanıcının verdiği adres kısaltılarak gider."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if isinstance(record.args, tuple) and len(record.args) >= 2:
+            record.args = (record.args[0], short_url(str(record.args[1])), *record.args[2:])
+        return True
 
 
 class BlockedAddressError(Exception):
@@ -41,6 +54,9 @@ class FetchedPage(NamedTuple):
 def short_url(url: str) -> str:
     """Log'a yazılacak adresi kısaltır (kullanıcı metni)."""
     return url[:settings.LOG_URL_MAX_CHARS]
+
+
+logging.getLogger("httpx").addFilter(_ShortenHttpxUrl())
 
 
 def is_public_address(address: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
@@ -168,9 +184,11 @@ def _seconds_left(deadline: float) -> float:
 
 def _read_html(response: httpx.Response, deadline: float) -> bytes:
     """
-    Cevabın gövdesini okur: içerik türü HTML değilse okumadan reddeder, açılmış bayt sayısını sayar (başlıktaki
+    Cevabın gövdesini okur: sıkıştırma biçimi ya da içerik türü uygun değilse okumadan reddeder, açılmış bayt sayısını sayar (başlıktaki
     uzunluğa güvenilmez) ve toplam süreyi her gelen parçada kontrol eder.
     """
+    if response.headers.get("content-encoding", "").strip().lower() not in ALLOWED_CONTENT_ENCODINGS:
+        raise InvalidInputError("web_not_html")
     kind: str = response.headers.get("content-type", "").split(";")[0].strip().lower()
     if kind == "application/pdf":
         raise InvalidInputError("web_is_pdf")
