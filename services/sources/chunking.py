@@ -97,7 +97,7 @@ def chunk_timed_lines(lines: list[dict]) -> list[dict]:
     """
     Zaman damgalı satırları ({"page_number": saniye, "text": satır}) satır sınırında chunk'lar:
     chunk CHUNK_SIZE karakteri aşmaz, sonraki chunk önceki chunk'ın son satırlarından (en fazla
-    YOUTUBE_CHUNK_OVERLAP_CHARS karakter) başlar. Chunk'ın konumu ilk satırının saniyesidir.
+    LINE_CHUNK_OVERLAP_CHARS karakter) başlar. Chunk'ın konumu ilk satırının saniyesidir.
     """
     prepared: list[dict] = []
     for line in lines:
@@ -117,7 +117,7 @@ def chunk_timed_lines(lines: list[dict]) -> list[dict]:
             overlap_length: int = 0
             for previous in reversed(current[1:]):
                 next_length: int = overlap_length + len(previous["text"]) + (1 if overlap else 0)
-                if next_length > settings.YOUTUBE_CHUNK_OVERLAP_CHARS or next_length + 1 + len(line["text"]) > settings.CHUNK_SIZE:
+                if next_length > settings.LINE_CHUNK_OVERLAP_CHARS or next_length + 1 + len(line["text"]) > settings.CHUNK_SIZE:
                     break
                 overlap.insert(0, previous)
                 overlap_length = next_length

@@ -90,6 +90,20 @@ class YouTubeBlockedError(YouTubeTextUnavailableError):
     """YouTube sunucunun IP'sini engelledi ya da istek sınırı koydu; bir süre YouTube'a istek atılmaz."""
 
 
+class WebFetchError(UpstreamError):
+    """
+    Web sayfası getirilemedi (site yanıt vermedi, hata kodu döndürdü, erişimi engelledi). Kullanıcı mesajı
+    duruma göre seçilir: message_key verilmezse "web_unreachable".
+    """
+
+    message_key = "web_unreachable"
+
+    def __init__(self, log_detail: str = "", *, message_key: str | None = None, **params: object) -> None:
+        super().__init__(log_detail)
+        self.message_key = message_key or type(self).message_key
+        self.params = params
+
+
 class LLMChainUnavailableError(ServiceBusyError):
     """Zincirdeki hiçbir model kullanılabilir cevap vermedi ya da süre yetmedi."""
 

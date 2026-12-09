@@ -33,13 +33,15 @@ def get_document_status(doc_id: str, session_id: str, language: str) -> dict:
 def _with_error_text(document: dict, language: str) -> dict:
     """
     Kullanıcıya dönecek belgeyi kurar: kayıttaki hata mesajını (anahtar ve parametreler) okunacak metne çevirir,
-    YouTube belgesine video kimliğini ekler.
+    YouTube belgesine video kimliğini, web belgesine sayfa adresini ekler.
     """
     shown: dict = dict(document)
     if shown["error_message"]:
         shown["error_message"] = decode_message(shown["error_message"], language)
     if shown["source_type"] == "youtube":
         shown["video_id"] = parse_youtube_url(shown["source_path_or_url"])
+    elif shown["source_type"] == "web":
+        shown["source_url"] = shown["source_path_or_url"]
     return shown
 
 

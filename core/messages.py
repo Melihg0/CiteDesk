@@ -166,6 +166,55 @@ MESSAGES: dict[str, dict[str, str]] = {
         "tr": "Bu videonun metni alınamadı, lütfen daha sonra tekrar deneyin.",
         "en": "The text of this video could not be retrieved, please try again later.",
     },
+    # Web sayfası
+    "web_url_invalid": {
+        "tr": "Geçerli bir web adresi girin (http:// ya da https:// ile başlayan).",
+        "en": "Enter a valid web address (starting with http:// or https://).",
+    },
+    "web_url_youtube": {
+        "tr": "Bu bir YouTube adresi; YouTube bağlantısı alanına yapıştırın.",
+        "en": "This is a YouTube address; paste it into the YouTube link field.",
+    },
+    "web_url_blocked": {
+        "tr": "Bu adrese erişilemez (yerel ve özel ağ adresleri desteklenmiyor).",
+        "en": "This address cannot be accessed (local and private network addresses are not supported).",
+    },
+    "web_unreachable": {
+        "tr": "Sayfa açılamadı; adres yanlış olabilir ya da site zamanında yanıt vermedi.",
+        "en": "The page could not be opened; the address may be wrong or the site did not respond in time.",
+    },
+    "web_http_error": {
+        "tr": "Site {status} hatası döndürdü, sayfa alınamadı.",
+        "en": "The site returned error {status}; the page could not be retrieved.",
+    },
+    "web_blocked_by_site": {
+        "tr": "Site otomatik erişimi engelledi; bu sayfa eklenemiyor.",
+        "en": "The site blocks automated access; this page cannot be added.",
+    },
+    "web_not_html": {
+        "tr": "Adres bir web sayfası değil; yalnızca HTML sayfaları eklenebilir.",
+        "en": "The address is not a web page; only HTML pages can be added.",
+    },
+    "web_is_pdf": {
+        "tr": "Bu adres bir PDF dosyası; dosyayı indirip PDF olarak yükleyin.",
+        "en": "This address is a PDF file; download it and upload it as a PDF.",
+    },
+    "web_too_large": {
+        "tr": "Sayfa çok büyük (en fazla {limit} MB).",
+        "en": "The page is too large (at most {limit} MB).",
+    },
+    "web_too_many_redirects": {
+        "tr": "Sayfa çok fazla yönlendirme yapıyor.",
+        "en": "The page redirects too many times.",
+    },
+    "web_no_text": {
+        "tr": "Sayfadan okunabilir metin çıkarılamadı; sayfa JavaScript ile oluşturuluyor olabilir.",
+        "en": "No readable text could be extracted from the page; it may be built with JavaScript.",
+    },
+    "web_too_much_text": {
+        "tr": "Sayfadaki metin çok uzun (en fazla {limit} karakter).",
+        "en": "The page contains too much text (at most {limit} characters).",
+    },
     # Arka plan yüklemesi (belgenin hata mesajı)
     "embedding_quota_daily": {
         "tr": "Günlük belge işleme hakkı doldu, lütfen yarın tekrar deneyin.",

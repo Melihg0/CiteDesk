@@ -138,7 +138,8 @@ class Settings:
     YOUTUBE_AUDIO_MAX_BYTES: int = 24 * 1024 * 1024  # Groq ücretsiz dosya sınırı 25 MB
     YOUTUBE_AUDIO_EXTENSIONS: tuple[str, ...] = ("m4a", "webm")  # HLS "mp4" ses Whisper'a kabul edilmiyor
     YOUTUBE_AUDIO_DIR: str = "tmp_audio"          # geçici ses dosyaları (uploads/ dışında; açılışta boşaltılır)
-    YOUTUBE_CHUNK_OVERLAP_CHARS: int = 150        # chunk sonundaki satırlar sonraki chunk'ın başında tekrarlanır
+    # Satır satır chunk'lamada (YouTube, web) chunk sonundaki satırlar sonraki chunk'ın başında tekrarlanır
+    LINE_CHUNK_OVERLAP_CHARS: int = 150
     WHISPER_TIMEOUT_SECONDS: int = 120            # tek Whisper isteği (30 dk'lık ses için ölçülerek belirlendi)
     # Whisper çıktısında uydurma ayıklama. Segment: kelime içermeyenler (yalnız simge), konuşma yok olasılığı yüksek
     # VE güveni düşük olanlar (ikisi birlikte), sıkıştırma oranı yüksek olanlar (tekrar döngüsü) atılır.
@@ -150,6 +151,21 @@ class Settings:
     WHISPER_DOUBTFUL_AVG_LOGPROB: float = -0.4
     WHISPER_NO_SPEECH_VIDEO_RATIO: float = 0.8
     WHISPER_MAX_COMPRESSION_RATIO: float = 2.4
+    # Web kaynağı (services/sources/web*.py): sayfa güvenli getiriciyle açılır, iç ağ adreslerine bağlanılmaz
+    WEB_ALLOWED_PORTS: tuple[int, ...] = (80, 443)
+    WEB_FETCH_TIMEOUT_SECONDS: int = 15           # bir sayfanın yönlendirmeler ve tekrar dahil toplam getirme süresi
+    WEB_READ_TIMEOUT_SECONDS: int = 8             # sunucudan tek okumada beklenen en uzun süre (damla damla göndereni keser)
+    WEB_MAX_BYTES: int = 5 * 1024 * 1024          # açılan HTML'in en büyük boyutu (açılmış hali sayılır)
+    WEB_MAX_REDIRECTS: int = 5
+    WEB_RETRY_STATUSES: tuple[int, ...] = (429, 500, 502, 503, 504)  # bir kez yeniden denenen durum kodları
+    WEB_RETRY_WAIT_SECONDS: int = 2
+    WEB_MAX_URL_CHARS: int = 2000
+    WEB_MAX_TEXT_CHARS: int = 300_000             # çıkarılan metin üst sınırı (~110 chunk, 100 sayfalık PDF'e denk)
+    WEB_MIN_TEXT_CHARS: int = 200                 # bundan az metin çıkarsa sayfa JavaScript ile oluşuyor sayılır
+    WEB_USER_AGENT: str = "Mozilla/5.0 (compatible; CiteDeskBot/1.0; +https://citedesk.dev)"
+    # is_global'in yanlışlıkla genel saydığı ama sunucudan erişilebilen aralıklar: Azure sanal ağ servisi, NAT64
+    WEB_BLOCKED_NETWORKS: tuple[str, ...] = ("168.63.129.16/32", "64:ff9b::/96", "64:ff9b:1::/48")
+    WEB_BLOCKED_HOST_SUFFIXES: tuple[str, ...] = (".localhost", ".local", ".internal", ".localdomain", ".home.arpa")
     # Database and file paths
     SQLITE_DB_PATH: str = os.path.join("db", "citedesk.db")
     UPLOAD_DIR: str = "uploads"
@@ -200,6 +216,7 @@ class Settings:
     LOG_QUESTION_MAX_CHARS: int = 300            # Kullanıcı sorusu ve arama sorusu
     LOG_QUOTE_MAX_CHARS: int = 150               # Alıntı
     LOG_ERROR_MAX_CHARS: int = 300               # Dış servis hata ayrıntısı (cevap metni içerebilir)
+    LOG_URL_MAX_CHARS: int = 200                 # Kullanıcının verdiği web adresi
 
     # İstek bütçeleri: her istek hangi modele giderse gitsin Groq'un dakikada 8.000 token sınırına sığacak
     # boyutta kurulur (giriş + cevap payı en fazla 7.000). Sıcaklık yalnızca Groq modellerine gönderilir

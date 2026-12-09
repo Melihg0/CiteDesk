@@ -49,7 +49,7 @@ def get_matched_text(chunk_text: str, start: int, end: int, whole_words: bool) -
 
 def locate_timeline_second(normalized_chunk: str, start: int, timeline: list[list[int]], default: int) -> int:
     """
-    YouTube chunk'ında eşleşmenin başladığı satırın saniyesini bulur. timeline [kelime sırası, saniye]
+    YouTube ve web chunk'ında eşleşmenin başladığı satırın saniyesini (web'de bölüm no'sunu) bulur. timeline [kelime sırası, saniye]
     çiftleridir (satırın ilk kelimesi); start normalize edilmiş metindeki karakter konumudur. Çizelge
     bozuksa ya da boşsa default (chunk'ın ilk saniyesi) döner.
     """
@@ -94,7 +94,7 @@ def check_quotes(quotes: list[str], chunks: list[dict], documents: list[dict]) -
             if found:
                 doc_info: dict = documents_by_id.get(chunk["doc_id"], {})
                 location: int = chunk["page_number"]
-                if doc_info.get("source_type") == "youtube" and chunk.get("timeline"):
+                if doc_info.get("source_type") in ("youtube", "web") and chunk.get("timeline"):
                     location = locate_timeline_second(chunk_normalized, start, chunk["timeline"], location)
                 verified.append({
                     "doc_id": chunk["doc_id"],

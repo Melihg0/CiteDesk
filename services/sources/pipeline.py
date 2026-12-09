@@ -7,6 +7,7 @@ import os
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from typing import BinaryIO
+from urllib.parse import urlsplit
 
 from core.config import settings
 from core.errors import (
@@ -15,6 +16,7 @@ from core.errors import (
     ServiceBusyError,
     TooManyRequestsError,
     UpstreamError,
+    WebFetchError,
     YouTubeTextUnavailableError,
 )
 from core.messages import encode_message
@@ -32,6 +34,7 @@ from services.sources.library import discard_failed_document
 from services.sources.chunking import chunk_timed_lines
 from services.sources.pdf import check_pdf, extract_pages_from_pdf, remove_pdf, save_uploaded_pdf
 from services.sources.source_types import ExtractedSource, SourceType
+from services.sources.web import check_web, chunk_web_parts, extract_web
 from services.sources.youtube import check_youtube, extract_youtube
 from services.sources.youtube_download import build_watch_url
 from services.vector.qdrant import save_document_to_qdrant
@@ -44,6 +47,7 @@ SOURCE_TYPES: dict[str, SourceType] = {
     "youtube": SourceType(
         check=check_youtube, extract=extract_youtube, chunk=chunk_timed_lines, empty_text_key="youtube_no_speech"
     ),
+    "web": SourceType(check=check_web, extract=extract_web, chunk=chunk_web_parts, empty_text_key="web_no_text"),
 }
 
 # Arka plan işleri bu havuzda çalışır: aynı anda en fazla UPLOAD_MAX_PARALLEL_JOBS yükleme işlenir
@@ -74,8 +78,7 @@ def upload_pdf(session_id: str, filename: str | None, uploaded_file: BinaryIO) -
     title: str = clean_title(filename)
     if not title.lower().endswith(".pdf"):
         raise InvalidInputError("pdf_only")
-    if count_documents_by_status(settings.DOC_STATUS_PROCESSING) >= settings.UPLOAD_MAX_PENDING_DOCUMENTS:
-        raise TooManyRequestsError("upload_queue_full")
+    _ensure_queue_has_room()
 
     doc_id: str = str(uuid.uuid4())
     pdf_path: str = save_uploaded_pdf(doc_id, uploaded_file)
@@ -91,17 +94,36 @@ def upload_youtube(session_id: str, video_id: str) -> dict:
     YouTube videosunu ortak akışa verir. Başlık, metin arka planda getirilirken gerçek başlıkla değişir;
     o zamana kadar video kimliğidir. Sıra doluysa TooManyRequestsError. Yükleme cevabını döndürür.
     """
-    if count_documents_by_status(settings.DOC_STATUS_PROCESSING) >= settings.UPLOAD_MAX_PENDING_DOCUMENTS:
-        raise TooManyRequestsError("upload_queue_full")
+    _ensure_queue_has_room()
     return submit_source(str(uuid.uuid4()), session_id, "youtube", video_id, build_watch_url(video_id))
 
 
+def upload_web(session_id: str, url: str) -> dict:
+    """
+    Web sayfasını ortak akışa verir (url parse_web_upload_url'den geçmiş olmalı). Başlık, sayfa arka planda
+    getirilirken sayfanın başlığıyla değişir; o zamana kadar alan adıdır. Sıra doluysa TooManyRequestsError.
+    """
+    _ensure_queue_has_room()
+    return submit_source(str(uuid.uuid4()), session_id, "web", _tidy_text_title(urlsplit(url).hostname), url)
+
+
+def _ensure_queue_has_room() -> None:
+    """Bekleyen belge sayısı sınıra ulaştıysa TooManyRequestsError (dosya kaydedilmeden ya da iş verilmeden)."""
+    if count_documents_by_status(settings.DOC_STATUS_PROCESSING) >= settings.UPLOAD_MAX_PENDING_DOCUMENTS:
+        raise TooManyRequestsError("upload_queue_full")
+
+
 def find_existing_youtube_upload(session_id: str, video_id: str) -> dict | None:
+    """Oturumda aynı video varsa onun yükleme cevabını (already_added=True), yoksa None döndürür."""
+    return find_existing_upload(session_id, "youtube", build_watch_url(video_id))
+
+
+def find_existing_upload(session_id: str, source_type: str, location: str) -> dict | None:
     """
-    Oturumda aynı video zaten işleniyor ya da hazırsa onun yükleme cevabını (already_added=True) döndürür;
-    yoksa ya da önceki deneme başarısız olduysa None.
+    Oturumda aynı kaynak (tür + adres) zaten işleniyor ya da hazırsa onun yükleme cevabını (already_added=True)
+    döndürür; yoksa ya da önceki deneme başarısız olduysa None.
     """
-    document: dict | None = find_document_by_location(session_id, "youtube", build_watch_url(video_id))
+    document: dict | None = find_document_by_location(session_id, source_type, location)
     if document is None:
         return None
     return {
@@ -203,8 +225,8 @@ def encode_failure(error: Exception) -> str:
         return encode_message("embedding_quota_daily")
     if isinstance(error, ServiceBusyError):
         return encode_message("service_busy")
-    if isinstance(error, YouTubeTextUnavailableError):
-        return encode_message(error.message_key)
+    if isinstance(error, (YouTubeTextUnavailableError, WebFetchError)):
+        return encode_message(error.message_key, **error.params)
     if isinstance(error, UpstreamError):
         return encode_message("processing_upstream_failed")
     if isinstance(error, InvalidInputError):
