@@ -2,8 +2,10 @@
 Sohbet isteğinin akışı: kontroller, soru çözümleme, chunk'ları bulma, cevap üretme,
 alıntı doğrulama ve kayıt.
 """
+import contextvars
 import logging
 import uuid
+from concurrent.futures import Future, ThreadPoolExecutor
 
 from agents.prompts import format_contextual_question, format_conversation_summary, get_chat_system_prompt
 from core.config import settings
@@ -157,9 +159,9 @@ def _answer_from_chunks(
 ) -> GeneratedAnswer:
     """
     "follow_up" ise önceki cevabın chunk'larını kullanır, değilse (ya da yoksa) belgelerde arar. Web araması
-    açıksa ve soru çözümleme arama gerekli bulduysa web sayfaları da bağlama girer (web araması başarısız olursa
-    cevap yalnızca belgelerden verilir). Devam sorusu önceki chunk'larla cevapsız kalırsa ve süre uygunsa belgede
-    bir kez aranır. Cevabı, doğrulanan alıntıları ve cevabı yazan modeli döndürür.
+    açıksa ve soru çözümleme arama gerekli bulduysa web sayfaları da bağlama girer (web araması belge aramasıyla aynı
+    anda yürür; başarısız olursa cevap yalnızca belgelerden verilir). Devam sorusu önceki chunk'larla cevapsız kalırsa,
+    web cevabı da yoksa ve süre uygunsa belgede bir kez aranır. Cevabı, doğrulanan alıntıları ve cevabı yazan modeli döndürür.
     """
     is_follow_up: bool = route.intent == "follow_up"
     previous_question: str | None = (
@@ -177,9 +179,10 @@ def _answer_from_chunks(
         if chunk["doc_id"] in request.doc_ids
     ]
     used_previous_chunks: bool = bool(chunks)
+    web_search: Future[tuple[WebResearch | None, str]] | None = _start_web_research(request, route)
     if not chunks:
-        chunks = retrieve_relevant_chunks(search_text, documents)
-    web, web_status = _research_web(request, route)
+        chunks = retrieve_relevant_chunks(search_text, documents)   # hata olursa arka plandaki web işi beklenmez
+    web, web_status = web_search.result() if web_search else (None, "")
     if web is not None:
         chunks = chunks[:settings.WEB_DOC_CHUNKS]   # web parçaları da aynı giriş bütçesine girer
 
@@ -192,9 +195,10 @@ def _answer_from_chunks(
             ChatResponse(status="not_found", document_answer="", explanation="", evidence=[]), [], [], None, web_status
         )
 
-    # Devam sorusu önceki chunk'larla cevapsız kaldıysa belgede bir kez aranır; olmazsa ilk cevap korunur
+    # Devam sorusu önceki chunk'larla cevapsız kaldıysa belgede bir kez aranır; olmazsa ilk cevap korunur.
+    # Web cevabı doluysa cevap zaten verilmiştir, yeniden arama yapılmaz
     if (
-        used_previous_chunks and answer.response.status == "not_found"
+        used_previous_chunks and answer.response.status == "not_found" and not answer.response.web_answer
         and elapsed_seconds() < settings.CHAT_OPTIONAL_STEP_CUTOFF_SECONDS
     ):
         logger.info("Devam sorusu cevapsız kaldı, belgede aranıyor")
@@ -211,6 +215,22 @@ def _answer_from_chunks(
             logger.warning(f"Yedek arama başarısız, ilk cevap dönülüyor: {error!r}")
 
     return answer._replace(web_status=web_status) if web is None else answer
+
+
+def _start_web_research(
+    request: ChatRequest, route: QuestionRoute
+) -> Future[tuple[WebResearch | None, str]] | None:
+    """
+    Web araması gerekiyorsa (_research_web) onu ayrı iş parçacığında başlatır ki belge aramasıyla aynı anda sürsün;
+    istek bütçesi iş parçacığına kopyalanan bağlamla taşınır. Aranmayacaksa None döner.
+    """
+    if not (request.use_web and route.web_query):
+        return None
+    executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="web-research")
+    try:
+        return executor.submit(contextvars.copy_context().run, _research_web, request, route)
+    finally:
+        executor.shutdown(wait=False)   # gönderilen iş biter; iş parçacığı sonra kapanır
 
 
 def _research_web(request: ChatRequest, route: QuestionRoute) -> tuple[WebResearch | None, str]:

@@ -93,14 +93,16 @@ def _number_sections(lines: list[tuple[bool, str]]) -> list[dict]:
     return parts
 
 
-def extract_page_text(html: bytes, url: str) -> WebPage:
+def extract_page_text(html: bytes, url: str, precise: bool = False) -> WebPage:
     """
-    HTML'den ana metni ve başlığı çıkarır (menü, reklam, yorum atılır). Metin yoksa parts boş döner;
-    alt sınırları ve uzunluk sınırını çağıran uygular.
+    HTML'den ana metni ve başlığı çıkarır (menü, reklam, yorum atılır). precise kapalıysa trafilatura'nın
+    "recall" kipi (daha çok metin, yükleme için), açıksa "precision" kipi (daha az gürültü, web araması için) kullanılır.
+    Metin yoksa parts boş döner; alt sınırları ve uzunluk sınırını çağıran uygular.
     """
     document = trafilatura.bare_extraction(
         html, url=url, output_format="python", with_metadata=True, include_comments=False,
-        include_links=False, include_images=False, include_tables=True, favor_recall=True,
+        include_links=False, include_images=False, include_tables=True,
+        favor_precision=precise, favor_recall=not precise,
     )
     if document is None or document.body is None:
         return WebPage(url, None, [])

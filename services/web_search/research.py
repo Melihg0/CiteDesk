@@ -5,7 +5,8 @@ aynı yoldan geçer); ek olarak sayfanın tam metnini taşır, alıntılar o tam
 """
 import logging
 import re
-from concurrent.futures import ThreadPoolExecutor, wait
+import time
+from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from typing import NamedTuple
 from urllib.parse import urlsplit
 
@@ -33,25 +34,21 @@ class WebResearch(NamedTuple):
 
 def research_web(web_query: str, question: str) -> WebResearch:
     """
-    web_query'yi arar, ilk WEB_PAGES_TO_OPEN sonucun sayfasını paralel açar ve her sayfadan question ile en çok
-    örtüşen parçayı seçer. İsteğe bağlı adımdır: istek 50 sn'yi geçtiyse ya da kalan süre arama, sayfalar ve cevap
-    modeli için yetmiyorsa ServiceBusyError; arama başarısızsa ya da hiçbir sayfa okunamadıysa WebSearchError.
+    web_query'yi arar, sonuçların hepsini paralel açar ve arama sırasına göre okunabilen ilk WEB_PAGES_TO_USE sayfadan
+    question ile en çok örtüşen parçayı seçer. İsteğe bağlı adımdır: istek 50 sn'yi geçtiyse ya da kalan süre arama,
+    sayfalar ve cevap modeli için yetmiyorsa ServiceBusyError; arama başarısızsa ya da hiçbir sayfa okunamadıysa WebSearchError.
     """
     if elapsed_seconds() >= settings.CHAT_OPTIONAL_STEP_CUTOFF_SECONDS:
         raise ServiceBusyError("web araması atlandı: istek süresi doldu")
     require_time(settings.WEB_SEARCH_TIMEOUT_SECONDS + 2 + settings.WEB_PAGES_WAIT_SECONDS + settings.LLM_TIMEOUT_SECONDS)
-    results: list[SearchResult] = search_web(web_query)[:settings.WEB_PAGES_TO_OPEN]
+    results: list[SearchResult] = search_web(web_query)[:settings.WEB_SEARCH_MAX_RESULTS]
 
     require_time(settings.WEB_PAGES_WAIT_SECONDS + settings.LLM_TIMEOUT_SECONDS)
     words: set[str] = question_stems(f"{question} {web_query}")
-    pages: list[tuple[str, WebPage] | None] = _open_pages(results)
 
     chunks: list[dict] = []
     documents: list[dict] = []
-    for result, opened in zip(results, pages):
-        if opened is None:
-            continue
-        final_url, page = opened
+    for result, final_url, page in _open_pages(results):
         doc_id: str = f"web:{len(chunks) + 1}"
         excerpt, section = pick_excerpt(page.parts, words, settings.WEB_EXCERPT_CHARS)
         chunks.append({
@@ -69,24 +66,46 @@ def research_web(web_query: str, question: str) -> WebResearch:
         })
     if not chunks:
         raise WebSearchError("sonuç sayfalarının hiçbiri okunamadı")
-    logger.info(f"Web araması: {len(chunks)} sayfa okundu")
+    logger.info(f"Web araması: {len(results)} sayfa açıldı, {len(chunks)} sayfa kullanıldı")
     return WebResearch(chunks, documents)
 
 
-def _open_pages(results: list[SearchResult]) -> list[tuple[str, WebPage] | None]:
+def _open_pages(results: list[SearchResult]) -> list[tuple[SearchResult, str, WebPage]]:
     """
-    Sonuç sayfalarını paralel açar; sonuçla aynı sırada (final_url, sayfa) ya da açılamayan için None döndürür.
-    WEB_PAGES_WAIT_SECONDS içinde bitmeyen sayfa bırakılır (ad çözümü zaman aşımı kabul etmez).
+    Sonuç sayfalarının hepsini paralel açar; arama sırasına göre okunabilen ilk WEB_PAGES_TO_USE sayfayı
+    (sonuç, son adres, sayfa) olarak döndürür. Baştaki sayfaların durumu belli olunca (yeterince okunabilen sayfa
+    toplandı ya da hepsi bitti) beklemez; WEB_PAGES_WAIT_SECONDS dolunca bitmeyen sayfa bırakılır (ad çözümü zaman
+    aşımı kabul etmez).
     """
     if not results:
         return []
+    limit: int = settings.WEB_PAGES_TO_USE
     executor = ThreadPoolExecutor(max_workers=len(results), thread_name_prefix="web-page")
     try:
-        futures = [executor.submit(_read_page, result) for result in results]
-        wait(futures, timeout=settings.WEB_PAGES_WAIT_SECONDS)
-        return [future.result() if future.done() else None for future in futures]
+        futures: list[Future] = [executor.submit(_read_page, result) for result in results]
+        wait_until: float = time.monotonic() + settings.WEB_PAGES_WAIT_SECONDS
+        while not _leading_pages_settled(futures, limit) and (left := wait_until - time.monotonic()) > 0:
+            wait([future for future in futures if not future.done()], timeout=left, return_when=FIRST_COMPLETED)
+        return [
+            (result, *future.result())
+            for result, future in zip(results, futures)
+            if future.done() and future.result() is not None
+        ][:limit]
     finally:
         executor.shutdown(wait=False, cancel_futures=True)
+
+
+def _leading_pages_settled(futures: list[Future], limit: int) -> bool:
+    """Sıradaki sayfalar baştan itibaren bitmiş ve aralarında limit kadar okunabilen sayfa varsa (ya da hepsi bittiyse) True."""
+    readable: int = 0
+    for future in futures:
+        if not future.done():
+            return False
+        if future.result() is not None:
+            readable += 1
+            if readable >= limit:
+                return True
+    return True
 
 
 def _read_page(result: SearchResult) -> tuple[str, WebPage] | None:
@@ -96,7 +115,7 @@ def _read_page(result: SearchResult) -> tuple[str, WebPage] | None:
     """
     try:
         fetched = fetch_page(result.url, settings.WEB_PAGE_FETCH_TIMEOUT_SECONDS)
-        page: WebPage = extract_page_text(fetched.html, fetched.final_url)
+        page: WebPage = extract_page_text(fetched.html, fetched.final_url, precise=True)
     except (InvalidInputError, ExternalServiceError) as error:
         logger.info(f"Web sayfası atlandı ({short_url(result.url)}): {type(error).__name__} {error.message_key}")
         return None
@@ -126,20 +145,23 @@ def question_stems(text: str) -> set[str]:
 def pick_excerpt(parts: list[dict], stems: set[str], max_chars: int) -> tuple[str, int]:
     """
     Sayfa satırlarından (parts: bölüm no ve metin) en fazla max_chars karakterlik ardışık satır penceresini seçer:
-    soru kelimelerinin (stems) en çok farklısını içeren pencere kazanır, eşitlikte soru kelimesi içeren satırla başlayan, o da eşitse sayfada ilk gelen. Tek bir satır
-    max_chars'ı aşarsa kelime sınırında kesilir. Pencerenin metnini ve ilk satırının bölüm numarasını döndürür.
+    soru kelimelerinin (stems) en çok farklısını içeren pencere kazanır. Eşitlikte sırayla: daha uzun olan
+    (WEB_EXCERPT_ENOUGH_CHARS'tan uzun pencereler eşit sayılır), soru kelimesi içeren satırla başlayan, sayfada ilk gelen
+    (hiç kelime yoksa sayfanın başı). Tek bir satır max_chars'ı aşarsa kelime sınırında kesilir.
+    Pencerenin metnini ve ilk satırının bölüm numarasını döndürür.
     """
     texts: list[str] = [part["text"] for part in parts]
     normalized: list[str] = [_fold(text) for text in texts]
     found: list[set[str]] = [{stem for stem in stems if stem in line} for line in normalized]
-    best_score, best_start, best_end = (-1, False), 0, 1
+    best_score, best_start, best_end = (-1, 0, False), 0, 1
     for start in range(len(texts)):
         end, size, window_hits = start, 0, set()
         while end < len(texts) and (end == start or size + len(texts[end]) + 1 <= max_chars):
             size += len(texts[end]) + 1
             window_hits |= found[end]
             end += 1
-        score: tuple[int, bool] = (len(window_hits), bool(found[start]))
+        enough_length: int = min(size - 1, max_chars, settings.WEB_EXCERPT_ENOUGH_CHARS) if window_hits else 0
+        score: tuple[int, int, bool] = (len(window_hits), enough_length, bool(found[start]))
         if score > best_score:
             best_score, best_start, best_end = score, start, end
     excerpt: str = "\n".join(texts[best_start:best_end])
