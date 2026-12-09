@@ -136,6 +136,17 @@ svg.lucide { width: 18px; height: 18px; stroke-width: 1.9; flex-shrink: 0; }
 .dz-title { font-weight: 600; font-size: 14px; }
 .dz-sub { font-size: 12px; color: var(--muted); }
 
+/* YouTube bağlantısı ekleme */
+.yt-add { display: flex; flex-wrap: wrap; gap: 6px; margin-top: -6px; }
+.yt-add input {
+  flex: 1; min-width: 0; padding: 9px 11px; font: inherit; font-size: 13px; color: var(--ink);
+  border: 1px solid var(--line-2); border-radius: var(--radius-sm, 9px); background: var(--surface);
+}
+.yt-add input:focus { outline: none; border-color: var(--accent-2); }
+.yt-add .btn { padding: 8px 12px; font-size: 13px; }
+.yt-add.busy { pointer-events: none; opacity: .7; }
+.yt-hint { flex-basis: 100%; padding: 0 2px; font-size: 11px; color: var(--muted); }
+
 /* Veri bildirimi: yükleme alanının altında */
 .data-notice { margin: -8px 0 0; padding: 0 4px; font-size: 11px; line-height: 1.4; color: var(--muted); }
 
@@ -476,6 +487,13 @@ textarea::placeholder { color: #A3A7AD; }
 .icon-btn:hover { background: var(--bg); border-color: var(--line); }
 .viewer-body { flex: 1; background: #525659; }
 .viewer-body iframe { width: 100%; height: 100%; border: 0; display: block; }
+/* YouTube oynatıcısı: iframe üstte, altında her zaman görünen "YouTube'da aç" bağlantısı */
+.viewer-body.video { background: #000; display: flex; flex-direction: column; }
+.viewer-body.video iframe { flex: 1; min-height: 0; height: auto; }
+.yt-open { display: block; padding: 10px 14px; font-size: 13px; color: #fff; background: #1b1b1b; text-decoration: none; }
+.yt-open:hover { text-decoration: underline; }
+.ev-yt-link { display: inline-block; margin: 2px 0 8px 4px; font-size: 12px; color: var(--accent); text-decoration: none; }
+.ev-yt-link:hover { text-decoration: underline; }
 
 /* ---------- Bildirimler ---------- */
 .toasts { position: fixed; right: 20px; bottom: 20px; display: flex; flex-direction: column; gap: 8px; z-index: 50; }
@@ -522,3 +540,4 @@ textarea::placeholder { color: #A3A7AD; }
   .thread { padding: 18px 14px 8px; }
   .features { grid-template-columns: 1fr; }
 }
+.ev-yt-link.gone { display: none; }

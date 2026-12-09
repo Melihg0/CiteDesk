@@ -28,7 +28,7 @@ const state = {
   entries: [],            // ekrandaki asistan balonları: { kind, node, ... }; dil değişince yerinde yeniden çizilir
   session: null,          // GET /api/session (kalan haklar)
   pollTimer: null,
-  viewer: { docId: null, title: "", page: null, searchText: "", language: null },
+  viewer: { docId: null, title: "", page: null, searchText: "", language: null, kind: null },
   sidebarCollapsed: localStorage.getItem(SIDEBAR_KEY) === "collapsed",  // kullanıcının kalıcı tercihi
   sidebarBeforeViewer: null,   // PDF açılmadan önceki kenar durumu (panel kapanınca geri dönülür)
 };
@@ -44,6 +44,7 @@ const els = {
   viewerExternal: $("viewerExternal"), viewerClose: $("viewerClose"), toasts: $("toasts"),
   collapseBtn: $("collapseBtn"), railExpand: $("railExpand"), railNewChat: $("railNewChat"),
   railUpload: $("railUpload"), railCount: $("railCount"), quota: $("quota"),
+  ytForm: $("ytForm"), ytInput: $("ytInput"), ytButton: $("ytButton"), viewerIcon: $("viewerIcon"),
 };
 
 // ---------- Yardımcılar ----------
@@ -97,11 +98,23 @@ function renderMarkdown(text) {
   }).join("");
 }
 
+// Saniyeyi "m:ss" ya da bir saati aşarsa "h:mm:ss" yazar
+function formatTime(totalSeconds) {
+  const seconds = Math.max(0, Math.floor(totalSeconds));
+  const h = Math.floor(seconds / 3600), m = Math.floor((seconds % 3600) / 60), s = String(seconds % 60).padStart(2, "0");
+  return h ? `${h}:${String(m).padStart(2, "0")}:${s}` : `${m}:${s}`;
+}
+
+function watchUrl(videoId, seconds) {
+  return `https://www.youtube.com/watch?v=${encodeURIComponent(videoId)}&t=${Math.max(0, Math.floor(seconds))}s`;
+}
+
+function findDocument(docId) {
+  return state.documents.find((d) => d.doc_id === docId);
+}
+
 function locationLabel(item) {
-  if (item.source_type === "youtube") {
-    const m = Math.floor(item.location / 60), s = String(item.location % 60).padStart(2, "0");
-    return `${m}:${s}`;
-  }
+  if (item.source_type === "youtube") return formatTime(item.location);
   return t(item.source_type === "web" ? "location_section" : "location_page", { location: item.location });
 }
 
@@ -245,8 +258,9 @@ function renderDocuments() {
   for (const doc of state.documents) {
     const processing = doc.status === "processing";
     const selected = state.selected.has(doc.doc_id);
+    const video = doc.source_type === "youtube";
     const sub = processing
-      ? t("doc_processing")
+      ? t(video ? "doc_processing_video" : "doc_processing")
       : [doc.page_count && plural("pages", doc.page_count), doc.chunk_count && plural("chunks", doc.chunk_count)]
         .filter(Boolean).join(" · ");
     const li = el("li", `doc${selected ? " selected" : ""}${processing ? " processing" : ""}`);
@@ -256,13 +270,13 @@ function renderDocuments() {
         <div class="doc-title" title="${escapeHtml(doc.title)}">${escapeHtml(doc.title)}</div>
         <div class="doc-sub">${escapeHtml(sub)}</div>
       </div>
-      ${processing ? "" : `<button class="doc-open" type="button" title="${t("doc_open")}"><i data-lucide="eye"></i></button>
+      ${processing ? "" : `<button class="doc-open" type="button" title="${t(video ? "doc_open_video" : "doc_open")}"><i data-lucide="eye"></i></button>
       <button class="doc-open row-delete" type="button" title="${t("doc_delete")}"><i data-lucide="trash-2"></i></button>`}`;
     if (!processing) {
       li.addEventListener("click", () => toggleDocument(doc.doc_id));
       li.querySelector(".doc-open").addEventListener("click", (event) => {
         event.stopPropagation();
-        openViewer(doc.doc_id, doc.title, 1);
+        openViewer(doc.doc_id, doc.title, video ? 0 : 1);
       });
       li.querySelector(".row-delete").addEventListener("click", (event) => {
         event.stopPropagation();
@@ -300,7 +314,7 @@ function renderSelection() {
   const deleted = state.chatDocIds.filter((id) => !documentExists(id)).length;
   const deletedChips = `<span class="chip gone"><i data-lucide="file-x"></i><span>${t("doc_gone")}</span></span>`.repeat(deleted);
   els.chips.innerHTML = deletedChips + (docs.length
-    ? docs.map((d) => `<span class="chip"><i data-lucide="file-text"></i><span>${escapeHtml(d.title)}</span></span>`).join("")
+    ? docs.map((d) => `<span class="chip"><i data-lucide="${d.source_type === "youtube" ? "circle-play" : "file-text"}"></i><span>${escapeHtml(d.title)}</span></span>`).join("")
     : `<span class="chips-empty">${t(deleted ? "pick_to_continue" : "pick_to_ask")}</span>`);
   els.input.placeholder = docs.length
     ? (docs.length === 1 ? t("placeholder_one") : t("placeholder_many", { count: docs.length }))
@@ -346,6 +360,42 @@ function setUploading(busy) {
   els.dropzone.classList.toggle("busy", busy);
   title.dataset.i18n = busy ? "uploading" : "upload_pdf";
   title.textContent = t(title.dataset.i18n);
+}
+
+// YouTube bağlantısı ekler; adres sunucuda kontrol edilir, metin arka planda getirilir
+async function addYoutube(event) {
+  event.preventDefault();
+  const url = els.ytInput.value.trim();
+  if (!url) return;
+  setYoutubeBusy(true);
+  try {
+    const result = await api("/api/documents/upload-youtube", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ url }),
+    });
+    els.ytInput.value = "";
+    if (result.already_added) {
+      toast("info", t("youtube_already"), result.title);
+      if (result.status === "ready" && state.selected.size < MAX_DOCS) state.selected.add(result.doc_id);
+    } else {
+      state.statusById[result.doc_id] = "processing";
+      toast("info", t("youtube_started"), result.title);
+    }
+    await loadDocuments();
+  } catch (error) {
+    toast("error", t("upload_failed"), error.message);
+  } finally {
+    loadSession();
+    setYoutubeBusy(false);
+  }
+}
+
+function setYoutubeBusy(busy) {
+  const label = els.ytButton.querySelector("span");
+  els.ytForm.classList.toggle("busy", busy);
+  label.dataset.i18n = busy ? "youtube_adding" : "youtube_add";
+  label.textContent = t(label.dataset.i18n);
 }
 
 // ---------- Sohbet ----------
@@ -491,7 +541,7 @@ function buildAnswer({ data, previousQuotes }, isLast) {
       const card = el("button", "ev-card");
       card.type = "button";
       card.dataset.docId = item.doc_id;
-      card.title = t("open_page");
+      card.title = t(item.source_type === "youtube" ? "open_moment" : "open_page");
       card.innerHTML = `
         <span class="ev-num">${index + 1}</span>
         <div class="ev-quote">“${escapeHtml(item.quote)}”</div>
@@ -509,6 +559,16 @@ function buildAnswer({ data, previousQuotes }, isLast) {
         requestAnimationFrame(() => card.scrollIntoView({ block: "nearest", behavior: "smooth" }));
       });
       box.appendChild(card);
+      const video = item.source_type === "youtube" ? findDocument(item.doc_id) : null;
+      if (video && video.video_id) {   // gömülü oynatıcı açılmasa da çalışan bağlantı
+        const link = el("a", "ev-yt-link");
+        link.href = watchUrl(video.video_id, item.location);
+        link.target = "_blank";
+        link.rel = "noopener";
+        link.dataset.docId = item.doc_id;
+        link.textContent = t("youtube_link", { time: formatTime(item.location) });
+        box.appendChild(link);
+      }
     });
     bubble.appendChild(box);
   }
@@ -826,6 +886,7 @@ els.railExpand.addEventListener("click", toggleSidebar);
 els.railNewChat.addEventListener("click", newChat);
 els.railUpload.addEventListener("click", () => els.fileInput.click());
 els.fileInput.addEventListener("change", () => uploadFile(els.fileInput.files[0]));
+els.ytForm.addEventListener("submit", addYoutube);
 
 ["dragenter", "dragover"].forEach((type) => els.dropzone.addEventListener(type, (event) => {
   event.preventDefault();

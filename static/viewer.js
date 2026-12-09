@@ -26,7 +26,15 @@ function openViewer(docId, title, page, searchText = "") {
     toast("info", t("doc_gone_toast"), title);
     return;
   }
+  const doc = findDocument(docId);
+  if (doc && doc.source_type === "youtube" && doc.video_id) {
+    openVideo(doc, title, page);
+    return;
+  }
   const request = ++viewerRequest;
+  els.viewerBody.classList.remove("video");
+  setViewerIcon("file-text");
+  els.viewerExternal.title = t("viewer_new_tab");
   const fileUrl = `/api/documents/${encodeURIComponent(docId)}/pdf`;
   let frame = els.viewerBody.querySelector("iframe");
   // Aynı belge aynı dilde açıksa görüntüleyici yeniden yüklenmez
@@ -36,11 +44,16 @@ function openViewer(docId, title, page, searchText = "") {
     els.viewerBody.replaceChildren(frame);
   }
   frame.title = title;
-  state.viewer = { docId, title, page, searchText, language: uiLanguage };
+  state.viewer = { docId, title, page, searchText, language: uiLanguage, kind: "pdf" };
   els.viewerTitle.textContent = title;
   els.viewerExternal.href = `${fileUrl}#page=${page}`;   // tarayıcının kendi görüntüleyicisi
   renderViewerPage();
-  // PDF ilk açıldığında kenar kendiliğinden kapanır; önceki durum saklanır
+  showPanel();
+  showQuote(frame, page, searchText, request);
+}
+
+// Panel ilk açıldığında kenar kendiliğinden kapanır; önceki durum saklanır
+function showPanel() {
   if (!els.app.classList.contains("viewer-open")) {
     state.sidebarBeforeViewer = state.sidebarCollapsed;
     state.sidebarCollapsed = true;
@@ -49,11 +62,54 @@ function openViewer(docId, title, page, searchText = "") {
   els.app.classList.add("viewer-open");
   els.app.classList.remove("menu-open");
   $("viewer").setAttribute("aria-hidden", "false");
-  showQuote(frame, page, searchText, request);
+}
+
+function setViewerIcon(name) {
+  els.viewerIcon.innerHTML = `<i data-lucide="${name}"></i>`;
+  icons();
+}
+
+// YouTube: gömülü oynatıcı verilen saniyeden başlar. Gömme kapalı videoda oynatıcı kendi hata ekranını
+// gösterir; bunu sayfa algılayamaz, bu yüzden "YouTube'da aç" bağlantısı her zaman görünür
+function openVideo(doc, title, seconds) {
+  viewerRequest += 1;   // bekleyen PDF araması bitsin
+  const start = Math.max(0, Math.floor(seconds || 0));
+  const frame = document.createElement("iframe");
+  frame.src = `https://www.youtube.com/embed/${encodeURIComponent(doc.video_id)}?start=${start}&autoplay=1&rel=0&hl=${uiLanguage}`;
+  frame.allow = "autoplay; encrypted-media; picture-in-picture; fullscreen";
+  frame.allowFullscreen = true;
+  frame.referrerPolicy = "strict-origin-when-cross-origin";
+  frame.title = title;
+  const link = el("a", "yt-open");
+  link.target = "_blank";
+  link.rel = "noopener";
+  els.viewerBody.classList.add("video");
+  els.viewerBody.replaceChildren(frame, link);
+  state.viewer = { docId: doc.doc_id, title, page: start, searchText: "", language: uiLanguage, kind: "video" };
+  els.viewerTitle.textContent = title;
+  setViewerIcon("circle-play");
+  renderViewerPage();
+  showPanel();
 }
 
 function renderViewerPage() {
-  const { page } = state.viewer;
+  const { page, kind, docId } = state.viewer;
+  if (kind === "video") {
+    const doc = findDocument(docId);
+    const time = formatTime(page);
+    els.viewerPage.textContent = page > 0 ? t("viewer_time", { time }) : t("viewer_video");
+    if (doc) {
+      const href = watchUrl(doc.video_id, page);
+      els.viewerExternal.href = href;
+      els.viewerExternal.title = t("youtube_link", { time });
+      const link = els.viewerBody.querySelector(".yt-open");
+      if (link) {
+        link.href = href;
+        link.textContent = t("youtube_link", { time });
+      }
+    }
+    return;
+  }
   els.viewerPage.textContent = page > 1 ? t("viewer_page", { page }) : t("viewer_document");
 }
 
@@ -67,7 +123,8 @@ function closeViewer() {
     applySidebar();
   }
   els.viewerBody.replaceChildren();
-  state.viewer = { docId: null, title: "", page: null, searchText: "", language: null };
+  els.viewerBody.classList.remove("video");
+  state.viewer = { docId: null, title: "", page: null, searchText: "", language: null, kind: null };
   document.querySelectorAll(".ev-card.active").forEach((c) => c.classList.remove("active"));
   $("viewer").setAttribute("aria-hidden", "true");
 }
