@@ -67,9 +67,7 @@ def raise_for_ytdlp_error(stderr: str) -> None:
         raise InvalidInputError("youtube_age_restricted")
     if any(hint in text for hint in _LIVE_HINTS):
         raise InvalidInputError("youtube_live")
-    if any(hint in text for hint in _PRIVATE_HINTS):
-        raise InvalidInputError("youtube_unavailable")
-    if any(hint in text for hint in _NOT_PUBLIC_HINTS):
+    if any(hint in text for hint in _PRIVATE_HINTS + _NOT_PUBLIC_HINTS):
         raise InvalidInputError("youtube_not_public")
     if any(hint in text for hint in _UNAVAILABLE_HINTS):
         raise InvalidInputError("youtube_unavailable")

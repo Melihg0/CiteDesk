@@ -32,7 +32,8 @@ VIDEO_ID_PATTERN = re.compile(r"[A-Za-z0-9_-]{11}")
 _PATH_PREFIXES: tuple[str, ...] = ("shorts", "live", "embed", "v")  # youtube.com/<önek>/<kimlik>
 MAX_URL_CHARS: int = 2000
 
-_blocked_until: float = 0.0   # time.monotonic() değeri; o ana kadar YouTube'a istek atılmaz
+_blocked_until: float = 0.0   # time.monotonic() değeri; altyazı kütüphanesi engellenince o ana kadar YouTube'a istek atılmaz
+_ytdlp_blocked_until: float = 0.0   # yt-dlp engellenince o ana kadar yt-dlp çağrılmaz; altyazı yolu açık kalır
 _block_lock = threading.Lock()
 
 
@@ -91,6 +92,18 @@ def _start_block_cooldown() -> None:
     logger.warning(f"YouTube IP engeli görüldü; {settings.YOUTUBE_BLOCK_COOLDOWN_SECONDS // 60} dk istek atılmayacak.")
 
 
+def _start_ytdlp_cooldown() -> None:
+    global _ytdlp_blocked_until
+    with _block_lock:
+        _ytdlp_blocked_until = time.monotonic() + settings.YOUTUBE_BLOCK_COOLDOWN_SECONDS
+    logger.warning(f"yt-dlp engellendi; {settings.YOUTUBE_BLOCK_COOLDOWN_SECONDS // 60} dk yt-dlp çağrılmayacak (altyazı sürer).")
+
+
+def _ytdlp_is_blocked() -> bool:
+    with _block_lock:
+        return time.monotonic() < _ytdlp_blocked_until
+
+
 def _fetch_oembed_title(video_id: str) -> str | None:
     """Video bilgisi alınamadığında başlık için hafif yedek; her hatada (401/403, zaman aşımı) None."""
     try:
@@ -108,13 +121,18 @@ def _fetch_oembed_title(video_id: str) -> str | None:
 
 def _fetch_info_or_none(video_id: str) -> dict | None:
     """
-    Video bilgisini alır. İçerik nedeniyle reddedilen video (InvalidInputError) ve IP engeli olduğu gibi
-    fırlar; yt-dlp'nin başka bir nedenle çalışmaması (bozulma, zaman aşımı) videoyu durdurmaz: None döner.
+    Video bilgisini alır. İçerik nedeniyle reddedilen video (InvalidInputError) olduğu gibi fırlar. yt-dlp'nin
+    çalışmaması (bozulma, zaman aşımı) ya da engellenmesi videoyu durdurmaz: None döner ve altyazı denenir;
+    engelde yt-dlp bir süre hiç çağrılmaz (genel YouTube beklemesi başlamaz, o yalnızca altyazı kütüphanesinin engeline bağlı).
     """
+    if _ytdlp_is_blocked():
+        return None
     try:
         return fetch_video_info(video_id)
-    except YouTubeBlockedError:
-        raise
+    except YouTubeBlockedError as error:
+        _start_ytdlp_cooldown()
+        logger.warning(f"Video bilgisi engellendi, yalnızca altyazı denenecek: {error}")
+        return None
     except YouTubeTextUnavailableError as error:
         logger.warning(f"Video bilgisi alınamadı, yalnızca altyazı denenecek: {error}")
         return None
@@ -141,7 +159,11 @@ def _transcribe_with_whisper(video_id: str, info: dict | None, duration: int | N
     if audio_format is None:
         raise YouTubeTextUnavailableError("uygun ses biçimi bulunamadı")
     with audio_workdir() as workdir:
-        audio_path: str = download_audio(video_id, info, audio_format, workdir)
+        try:
+            audio_path: str = download_audio(video_id, info, audio_format, workdir)
+        except YouTubeBlockedError as error:
+            _start_ytdlp_cooldown()
+            raise YouTubeTextUnavailableError(str(error)) from error
         return transcribe_to_lines(audio_path, None)
 
 
