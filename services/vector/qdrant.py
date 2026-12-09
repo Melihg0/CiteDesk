@@ -40,18 +40,16 @@ def _create_qdrant_points(
 
     # QDRANT NOKTALARINI OLUŞTURMA
     for chunk_item, vector in zip(chunks, vectors):
-        points.append(
-            PointStruct(
-                id=str(uuid.uuid4()),
-                vector=vector,
-                payload={
-                    "doc_id": doc_id,
-                    "page_number": chunk_item["page_number"],
-                    "chunk_index": chunk_item["chunk_index"],
-                    "text": chunk_item["text"]
-                }
-            )
-        )
+        payload: dict = {
+            "doc_id": doc_id,
+            "page_number": chunk_item["page_number"],
+            "chunk_index": chunk_item["chunk_index"],
+            "text": chunk_item["text"]
+        }
+        # YouTube chunk'larında her satırın saniyesi: alıntının tam saniyesi buradan bulunur
+        if chunk_item.get("timeline"):
+            payload["timeline"] = chunk_item["timeline"]
+        points.append(PointStruct(id=str(uuid.uuid4()), vector=vector, payload=payload))
 
     return points
 
@@ -148,6 +146,7 @@ def search_similar_chunks_in_qdrant(
             "doc_id": point.payload["doc_id"],
             "page_number": point.payload["page_number"],
             "text": point.payload["text"],
+            "timeline": point.payload.get("timeline"),
             "score": point.score
         })
     return results

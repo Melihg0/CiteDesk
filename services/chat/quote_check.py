@@ -47,6 +47,21 @@ def get_matched_text(chunk_text: str, start: int, end: int, whole_words: bool) -
     return " ".join(selected)
 
 
+def locate_timeline_second(normalized_chunk: str, start: int, timeline: list[list[int]], default: int) -> int:
+    """
+    YouTube chunk'ında eşleşmenin başladığı satırın saniyesini bulur. timeline [kelime sırası, saniye]
+    çiftleridir (satırın ilk kelimesi); start normalize edilmiş metindeki karakter konumudur. Çizelge
+    bozuksa ya da boşsa default (chunk'ın ilk saniyesi) döner.
+    """
+    word_index: int = normalized_chunk.count(" ", 0, start)
+    second: int = default
+    for first_word, line_second in timeline:
+        if first_word > word_index:
+            break
+        second = line_second
+    return second
+
+
 def check_quotes(quotes: list[str], chunks: list[dict], documents: list[dict]) -> list[dict]:
     """
     Modelin verdiği alıntıları retrieval sırasıyla chunk'larda arar. Önce birebir (normalize edilmiş)
@@ -78,11 +93,14 @@ def check_quotes(quotes: list[str], chunks: list[dict], documents: list[dict]) -
 
             if found:
                 doc_info: dict = documents_by_id.get(chunk["doc_id"], {})
+                location: int = chunk["page_number"]
+                if doc_info.get("source_type") == "youtube" and chunk.get("timeline"):
+                    location = locate_timeline_second(chunk_normalized, start, chunk["timeline"], location)
                 verified.append({
                     "doc_id": chunk["doc_id"],
                     "source_title": doc_info.get("title", get_message("unknown_source")),
                     "source_type": doc_info.get("source_type", "pdf"),
-                    "location": chunk["page_number"],
+                    "location": location,
                     "quote": quote,
                     "match_text": get_matched_text(chunk["text"], start, start + size, whole_words=not exact),
                     "chunk_text": chunk["text"],
