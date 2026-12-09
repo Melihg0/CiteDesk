@@ -168,3 +168,8 @@ class DocumentStatusResponse(BaseModel):
     error_message: Optional[str] = None
     page_count: Optional[int] = None
     chunk_count: Optional[int] = None
+    video_id: Optional[str] = None  # yalnızca YouTube belgesinde: gömülü oynatıcı ve bağlantı için
+
+
+class YouTubeUploadRequest(BaseModel):
+    url: str

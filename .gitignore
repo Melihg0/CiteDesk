@@ -28,3 +28,6 @@ birlesik_kodlar*.txt
 
 # Geliştirme testleri 
 tests/
+
+# YouTube geçici ses dosyaları
+tmp_audio/

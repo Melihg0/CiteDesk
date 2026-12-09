@@ -61,6 +61,13 @@ def mark_document_ready(doc_id: str, embedding_model: str, qdrant_collection: st
         conn.commit()
 
 
+def update_document_title(doc_id: str, title: str) -> None:
+    """Belgenin başlığını günceller (başlığı kaynaktan okunan türlerde arka plan işi bulunca yazar)."""
+    with get_db_connection() as conn:
+        conn.execute("UPDATE documents SET title = ? WHERE doc_id = ?", (title, doc_id))
+        conn.commit()
+
+
 def update_initial_summary(doc_id: str, summary: str, language: str) -> None:
     """Belgenin ön özetini ve özetin dilini (initial_summary, summary_language) yazar."""
     with get_db_connection() as conn:
@@ -102,6 +109,22 @@ def fail_stale_processing_documents(error_message: str) -> list[str]:
         return [row["doc_id"] for row in rows]
 
 
+def find_document_by_location(session_id: str, source_type: str, location: str) -> dict | None:
+    """Oturumda aynı kaynağı (tür + adres) taşıyan, başarısız olmayan en yeni belgeyi döndürür; yoksa None."""
+    with get_db_connection() as conn:
+        row = conn.execute(
+            """
+            SELECT doc_id, title, status, page_count, chunk_count
+            FROM documents
+            WHERE session_id = ? AND source_type = ? AND source_path_or_url = ? AND status != ?
+            ORDER BY created_at DESC, rowid DESC
+            LIMIT 1
+            """,
+            (session_id, source_type, location, settings.DOC_STATUS_FAILED)
+        ).fetchone()
+        return dict(row) if row else None
+
+
 def get_all_document_ids() -> set[str]:
     """Bütün oturumların belge kimliklerini döndürür (diskte kaydı olmayan dosyaları bulmak için)."""
     with get_db_connection() as conn:
@@ -113,7 +136,8 @@ def list_documents(session_id: str) -> list[dict]:
     with get_db_connection() as conn:
         rows = conn.execute(
             """
-            SELECT doc_id, title, source_type, status, error_message, qdrant_collection, page_count, chunk_count
+            SELECT doc_id, title, source_type, source_path_or_url, status, error_message, qdrant_collection,
+                   page_count, chunk_count
             FROM documents
             WHERE session_id = ?
             ORDER BY created_at DESC, rowid DESC

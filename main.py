@@ -32,6 +32,7 @@ from services.chat.conversation_summary import shutdown_summaries
 from services.session.lifecycle import start_cleanup, stop_cleanup
 from services.sources.library import delete_orphan_pdfs, fail_interrupted_documents, start_discarding_points
 from services.sources.pipeline import shutdown_processing
+from services.sources.youtube_download import clear_audio_dir
 
 # Uygulama hatalarının HTTP durum kodları; alt sınıf listede yoksa en yakın üst sınıfın kodu geçerlidir
 STATUS_BY_ERROR: dict[type[AppError], int] = {
@@ -56,6 +57,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     if stale_ids:
         logger.warning(f"{len(stale_ids)} belge 'işleniyor' durumunda kalmıştı, 'hata' yapıldı.")
     init_qdrant()
+    if cleared := clear_audio_dir():
+        logger.warning(f"Önceki çalışmadan kalan {cleared} geçici ses klasörü silindi.")
     start_discarding_points(stale_ids)
     # Yarım kalan belgeler 'hata' yapıldıktan sonra başlar; geliştirmede kapalıdır
     if settings.CLEANUP_ENABLED:

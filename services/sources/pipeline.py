@@ -5,9 +5,8 @@ chunk, embedding, Qdrant kaydı, ön özet ve durum güncellemesi bütün türle
 import logging
 import os
 import uuid
-from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
-from typing import BinaryIO, NamedTuple
+from typing import BinaryIO
 
 from core.config import settings
 from core.errors import (
@@ -16,33 +15,35 @@ from core.errors import (
     ServiceBusyError,
     TooManyRequestsError,
     UpstreamError,
+    YouTubeTextUnavailableError,
 )
 from core.messages import encode_message
-from db.documents import count_documents_by_status, mark_document_failed, mark_document_ready, save_document_record
+from db.documents import (
+    count_documents_by_status,
+    find_document_by_location,
+    mark_document_failed,
+    mark_document_ready,
+    save_document_record,
+    update_document_title,
+)
 from services.chat.document_summary import generate_initial_summary
 from services.embedding.service import generate_document_embeddings
-from services.sources.chunking import chunk_extracted_pages
 from services.sources.library import discard_failed_document
+from services.sources.chunking import chunk_timed_lines
 from services.sources.pdf import check_pdf, extract_pages_from_pdf, remove_pdf, save_uploaded_pdf
+from services.sources.source_types import ExtractedSource, SourceType
+from services.sources.youtube import check_youtube, extract_youtube
+from services.sources.youtube_download import build_watch_url
 from services.vector.qdrant import save_document_to_qdrant
 
 logger = logging.getLogger(__name__)
 
 
-class SourceType(NamedTuple):
-    """
-    Bir kaynak türünün kendine özgü iki işi (location: dosya yolu ya da adres).
-    check: istek içinde yapılan hızlı kontrol; (sayfa sayısı, parçalar) döndürür. Metin istekte
-    çıkarılmıyorsa parçalar None olur ve extract arka planda çağrılır.
-    extract: metni {"page_number": konum, "text": metin} parçalarına çıkarır; metin yoksa InvalidInputError.
-    """
-
-    check: Callable[[str], tuple[int | None, list[dict] | None]]
-    extract: Callable[[str], list[dict]]
-
-
 SOURCE_TYPES: dict[str, SourceType] = {
-    "pdf": SourceType(check=check_pdf, extract=extract_pages_from_pdf),
+    "pdf": SourceType(check=check_pdf, extract=lambda path: ExtractedSource(extract_pages_from_pdf(path))),
+    "youtube": SourceType(
+        check=check_youtube, extract=extract_youtube, chunk=chunk_timed_lines, empty_text_key="youtube_no_speech"
+    ),
 }
 
 # Arka plan işleri bu havuzda çalışır: aynı anda en fazla UPLOAD_MAX_PARALLEL_JOBS yükleme işlenir
@@ -85,13 +86,41 @@ def upload_pdf(session_id: str, filename: str | None, uploaded_file: BinaryIO) -
         raise
 
 
+def upload_youtube(session_id: str, video_id: str) -> dict:
+    """
+    YouTube videosunu ortak akışa verir. Başlık, metin arka planda getirilirken gerçek başlıkla değişir;
+    o zamana kadar video kimliğidir. Sıra doluysa TooManyRequestsError. Yükleme cevabını döndürür.
+    """
+    if count_documents_by_status(settings.DOC_STATUS_PROCESSING) >= settings.UPLOAD_MAX_PENDING_DOCUMENTS:
+        raise TooManyRequestsError("upload_queue_full")
+    return submit_source(str(uuid.uuid4()), session_id, "youtube", video_id, build_watch_url(video_id))
+
+
+def find_existing_youtube_upload(session_id: str, video_id: str) -> dict | None:
+    """
+    Oturumda aynı video zaten işleniyor ya da hazırsa onun yükleme cevabını (already_added=True) döndürür;
+    yoksa ya da önceki deneme başarısız olduysa None.
+    """
+    document: dict | None = find_document_by_location(session_id, "youtube", build_watch_url(video_id))
+    if document is None:
+        return None
+    return {
+        "status": document["status"],
+        "doc_id": document["doc_id"],
+        "title": document["title"],
+        "total_pages": document["page_count"],
+        "total_chunks": document["chunk_count"],
+        "already_added": True,
+    }
+
+
 def submit_source(doc_id: str, session_id: str, source_type: str, title: str, location: str) -> dict:
     """
     İstek içindeki hızlı işleri yapar (türün kontrolü, chunk'lama, 'processing' kaydı), kalanını
     arka plana verir ve yükleme cevabını döndürür.
     """
     page_count, pages = SOURCE_TYPES[source_type].check(location)
-    chunks: list[dict] | None = None if pages is None else _chunk_pages(pages)
+    chunks: list[dict] | None = None if pages is None else _chunk_pages(source_type, pages)
     chunk_count: int | None = None if chunks is None else len(chunks)
 
     save_document_record(
@@ -110,16 +139,33 @@ def submit_source(doc_id: str, session_id: str, source_type: str, title: str, lo
         "doc_id": doc_id,
         "title": title,
         "total_pages": page_count,
-        "total_chunks": chunk_count
+        "total_chunks": chunk_count,
+        "already_added": False
     }
 
 
-def _chunk_pages(pages: list[dict]) -> list[dict]:
-    """Parçaları chunk'lar; temizlikten sonra metin kalmıyorsa InvalidInputError."""
-    chunks: list[dict] = chunk_extracted_pages(pages)
+def _chunk_pages(source_type: str, pages: list[dict]) -> list[dict]:
+    """Parçaları türün kendi yöntemiyle chunk'lar; temizlikten sonra metin kalmıyorsa InvalidInputError."""
+    source: SourceType = SOURCE_TYPES[source_type]
+    chunks: list[dict] = source.chunk(pages)
     if not chunks:
-        raise InvalidInputError("pdf_no_text")
+        raise InvalidInputError(source.empty_text_key)
     return chunks
+
+
+def _tidy_text_title(title: str | None) -> str:
+    """Kaynağın kendi başlığını (dosya adı değil; '/' içerebilir) boşlukları sadeleştirip kısaltır."""
+    text: str = "".join(char for char in " ".join((title or "").split()) if char.isprintable())
+    return text[:settings.TITLE_MAX_CHARS]
+
+
+def _adopt_extracted_title(doc_id: str, current_title: str, extracted_title: str | None) -> str:
+    """Kaynağın bulduğu gerçek başlığı (varsa) temizleyip kayda yazar; kullanılacak başlığı döndürür."""
+    cleaned: str = _tidy_text_title(extracted_title)
+    if not cleaned or cleaned == current_title:
+        return current_title
+    update_document_title(doc_id, cleaned)
+    return cleaned
 
 
 def process_document_in_background(
@@ -134,7 +180,9 @@ def process_document_in_background(
     written_collection: str | None = None  # Qdrant'a yazma başladıysa noktaların bulunabileceği koleksiyon
     try:
         if chunks is None:
-            chunks = _chunk_pages(SOURCE_TYPES[source_type].extract(location))
+            extracted: ExtractedSource = SOURCE_TYPES[source_type].extract(location)
+            title = _adopt_extracted_title(doc_id, title, extracted.title)
+            chunks = _chunk_pages(source_type, extracted.parts)
         vectors, used_model = generate_document_embeddings(chunks, title)
         written_collection = settings.EMBEDDING_MODELS[used_model]["collection"]
         target_collection: str = save_document_to_qdrant(doc_id, chunks, vectors, used_model)
@@ -155,6 +203,8 @@ def encode_failure(error: Exception) -> str:
         return encode_message("embedding_quota_daily")
     if isinstance(error, ServiceBusyError):
         return encode_message("service_busy")
+    if isinstance(error, YouTubeTextUnavailableError):
+        return encode_message(error.message_key)
     if isinstance(error, UpstreamError):
         return encode_message("processing_upstream_failed")
     if isinstance(error, InvalidInputError):

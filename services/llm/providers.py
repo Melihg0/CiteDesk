@@ -2,6 +2,7 @@
 Groq ve Gemini adaptörleri. Her biri tek bir model denemesi yapar (SDK tekrarları kapalı) ve kütüphane
 hatalarını ModelCallError'a çevirir; sıradaki adıma zincir karar verir.
 """
+import os
 import re
 from typing import NamedTuple
 
@@ -13,7 +14,7 @@ from google.genai import types
 from pydantic import BaseModel
 
 from core.config import settings
-from core.errors import FailureReason, ModelCallError
+from core.errors import FailureReason, ModelCallError, ServiceBusyError, UpstreamError
 
 _groq_client = groq.Groq(api_key=settings.GROQ_API_KEY, max_retries=0)
 _gemini_client = genai.Client(
@@ -93,6 +94,32 @@ def _request_groq(
     return ModelReply(
         choice.message.content or "", response.usage.prompt_tokens, response.usage.completion_tokens, problem
     )
+
+
+def transcribe_audio(audio_path: str, language: str | None, timeout_seconds: float) -> list[dict]:
+    """
+    Ses dosyasını Groq Whisper ile yazıya çevirir ve segmentleri ({"start", "end", "text", "no_speech_prob",
+    "avg_logprob", "compression_ratio"}) döndürür. Yedek model yoktur: 429 ServiceBusyError, diğer hatalar
+    UpstreamError olur. language boşsa Whisper dili kendisi algılar.
+    """
+    try:
+        with open(audio_path, "rb") as audio_file:
+            response = _groq_client.with_options(timeout=timeout_seconds).audio.transcriptions.create(
+                model=settings.MODEL_WHISPER,
+                file=(os.path.basename(audio_path), audio_file),
+                response_format="verbose_json",
+                timestamp_granularities=["segment"],
+                temperature=0.0,
+                **({"language": language} if language else {}),
+            )
+    except (groq.APIError, httpx.HTTPError) as error:
+        if _classify_groq_error(error) in (FailureReason.MINUTE_LIMIT, FailureReason.DAILY_LIMIT):
+            raise ServiceBusyError(_describe_groq_error(error)) from error
+        raise UpstreamError(_describe_groq_error(error)) from error
+    segments = getattr(response, "segments", None)
+    if segments is None:
+        raise UpstreamError("Groq Whisper: cevapta segment yok")
+    return [dict(segment) if isinstance(segment, dict) else segment.__dict__ for segment in segments]
 
 
 def _classify_groq_error(error: Exception) -> FailureReason:

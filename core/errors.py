@@ -80,6 +80,16 @@ class UpstreamError(ExternalServiceError):
     message_key = "upstream_failed"
 
 
+class YouTubeTextUnavailableError(UpstreamError):
+    """YouTube'dan ya da Whisper'dan videonun metni alınamadı (IP engeli, kapalı servis, hata)."""
+
+    message_key = "youtube_text_unavailable"
+
+
+class YouTubeBlockedError(YouTubeTextUnavailableError):
+    """YouTube sunucunun IP'sini engelledi ya da istek sınırı koydu; bir süre YouTube'a istek atılmaz."""
+
+
 class LLMChainUnavailableError(ServiceBusyError):
     """Zincirdeki hiçbir model kullanılabilir cevap vermedi ya da süre yetmedi."""
 

@@ -129,6 +129,43 @@ MESSAGES: dict[str, dict[str, str]] = {
         "tr": "Şu an çok fazla belge işleniyor, lütfen birkaç dakika sonra tekrar deneyin.",
         "en": "Too many documents are being processed, please try again in a few minutes.",
     },
+    # YouTube
+    "youtube_url_invalid": {
+        "tr": "Geçerli bir YouTube video adresi girin (youtube.com ya da youtu.be).",
+        "en": "Enter a valid YouTube video link (youtube.com or youtu.be).",
+    },
+    "youtube_live": {
+        "tr": "Canlı yayınlar ve yaklaşan yayınlar eklenemiyor; yayın bitince tekrar deneyin.",
+        "en": "Live streams and upcoming streams cannot be added; try again after the stream ends.",
+    },
+    "youtube_unavailable": {
+        "tr": "Bu video bulunamadı, silinmiş ya da özel olabilir.",
+        "en": "This video was not found; it may be deleted or private.",
+    },
+    "youtube_not_public": {
+        "tr": "Bu video herkese açık değil (üyelere özel ya da giriş gerektiriyor).",
+        "en": "This video is not public (members-only or requires sign-in).",
+    },
+    "youtube_age_restricted": {
+        "tr": "Yaş kısıtlamalı videolar eklenemiyor.",
+        "en": "Age-restricted videos cannot be added.",
+    },
+    "youtube_too_long": {
+        "tr": "Video en fazla {limit} dakika olabilir (bu video: {minutes} dk).",
+        "en": "A video can be at most {limit} minutes long (this video: {minutes} min).",
+    },
+    "youtube_too_long_no_captions": {
+        "tr": "Bu videonun altyazısı yok; altyazısız videolar en fazla {limit} dakika olabilir (bu video: {minutes} dk).",
+        "en": "This video has no captions; videos without captions can be at most {limit} minutes long (this video: {minutes} min).",
+    },
+    "youtube_no_speech": {
+        "tr": "Videoda konuşma bulunamadı.",
+        "en": "No speech was found in the video.",
+    },
+    "youtube_text_unavailable": {
+        "tr": "Bu videonun metni alınamadı, lütfen daha sonra tekrar deneyin.",
+        "en": "The text of this video could not be retrieved, please try again later.",
+    },
     # Arka plan yüklemesi (belgenin hata mesajı)
     "embedding_quota_daily": {
         "tr": "Günlük belge işleme hakkı doldu, lütfen yarın tekrar deneyin.",

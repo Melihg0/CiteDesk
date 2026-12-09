@@ -123,6 +123,33 @@ class Settings:
     # (gemini-3.5-flash-lite "medium" ile en çok ~4.700 harcadı; 20 sn'lik denemede ~6.500'den fazlası zaten
     # zaman aşımına uğrar). Groq'a giden istekler ve bütçeleri değişmez
     LLM_GEMINI_THINKING_ALLOWANCE_TOKENS: int = 8000
+    # YouTube kaynağı (services/sources/youtube*.py): yt-dlp ayrı süreçte çalışır ve süre aşımında sonlandırılır
+    YOUTUBE_ALLOWED_HOSTS: tuple[str, ...] = ("youtube.com", "www.youtube.com", "m.youtube.com", "youtu.be", "www.youtu.be")
+    YOUTUBE_MAX_CAPTION_SECONDS: int = 180 * 60   # altyazısı olan videoda en uzun süre (~65 chunk)
+    YOUTUBE_MAX_WHISPER_SECONDS: int = 30 * 60    # sesi Whisper'a gidecek videoda en uzun süre
+    YOUTUBE_MIN_TEXT_CHARS: int = 40              # temizlenince bundan az metin kalan video reddedilir
+    YOUTUBE_INFO_TIMEOUT_SECONDS: int = 45        # yt-dlp video bilgisi
+    YOUTUBE_DOWNLOAD_TIMEOUT_SECONDS: int = 240   # yt-dlp ses indirme (süreç aşımda sonlandırılır)
+    YOUTUBE_SOCKET_TIMEOUT_SECONDS: int = 15      # yt-dlp tek ağ isteği
+    YOUTUBE_TRANSCRIPT_TIMEOUT_SECONDS: int = 15  # altyazı kütüphanesinin tek ağ isteği
+    YOUTUBE_OEMBED_TIMEOUT_SECONDS: int = 5       # video bilgisi alınamazsa başlık için yedek
+    YOUTUBE_BLOCK_COOLDOWN_SECONDS: int = 30 * 60  # IP engeli görülünce YouTube'a hiç istek atılmayan süre
+    YOUTUBE_AUDIO_MAX_KBPS: int = 70              # ses biçimi seçiminde üst bit hızı (30 dk ≈ 15 MB)
+    YOUTUBE_AUDIO_MAX_BYTES: int = 24 * 1024 * 1024  # Groq ücretsiz dosya sınırı 25 MB
+    YOUTUBE_AUDIO_EXTENSIONS: tuple[str, ...] = ("m4a", "webm")  # HLS "mp4" ses Whisper'a kabul edilmiyor
+    YOUTUBE_AUDIO_DIR: str = "tmp_audio"          # geçici ses dosyaları (uploads/ dışında; açılışta boşaltılır)
+    YOUTUBE_CHUNK_OVERLAP_CHARS: int = 150        # chunk sonundaki satırlar sonraki chunk'ın başında tekrarlanır
+    WHISPER_TIMEOUT_SECONDS: int = 120            # tek Whisper isteği (30 dk'lık ses için ölçülerek belirlendi)
+    # Whisper çıktısında uydurma ayıklama. Segment: kelime içermeyenler (yalnız simge), konuşma yok olasılığı yüksek
+    # VE güveni düşük olanlar (ikisi birlikte), sıkıştırma oranı yüksek olanlar (tekrar döngüsü) atılır.
+    # Video: süresinin bu oranı kadarı "şüpheli" (konuşma yok olasılığı yüksek ve güven < DOUBTFUL) ise video
+    # sessiz/müzik sayılır. Ölçüm: sessizlikte " you" (olasılık 0,70, güven -0,71); müzikte 8/9 segment uydurma
+    # (0,70–0,75, güven -0,43…-1,29); gerçek konuşmada olasılık 0,90'a, güven -0,29'a kadar çıktı
+    WHISPER_MAX_NO_SPEECH_PROB: float = 0.6
+    WHISPER_MIN_AVG_LOGPROB: float = -1.0
+    WHISPER_DOUBTFUL_AVG_LOGPROB: float = -0.4
+    WHISPER_NO_SPEECH_VIDEO_RATIO: float = 0.8
+    WHISPER_MAX_COMPRESSION_RATIO: float = 2.4
     # Database and file paths
     SQLITE_DB_PATH: str = os.path.join("db", "citedesk.db")
     UPLOAD_DIR: str = "uploads"

@@ -1,11 +1,12 @@
 from fastapi import APIRouter, Depends, File, UploadFile
 from fastapi.responses import FileResponse
 
-from models.schemas import DocumentStatusResponse
+from models.schemas import DocumentStatusResponse, YouTubeUploadRequest
 from routers.session_router import get_client_ip, get_session_id, get_ui_language
 from services.session.limits import reserve_upload
 from services.sources.library import delete_document, get_document_status, get_pdf_file, list_all_documents
-from services.sources.pipeline import upload_pdf
+from services.sources.pipeline import find_existing_youtube_upload, upload_pdf, upload_youtube
+from services.sources.youtube import ensure_youtube_available, parse_youtube_url
 
 router = APIRouter(prefix="/api/documents", tags=["Documents"])
 
@@ -19,6 +20,25 @@ def upload_pdf_endpoint(
     """PDF yükler. Hızlı kontroller istekte yapılır; embedding ve Qdrant kaydı arka planda sürer."""
     with reserve_upload(session_id, client_ip):
         return upload_pdf(session_id, uploaded_file.filename, uploaded_file.file)
+
+
+@router.post("/upload-youtube", status_code=202)
+def upload_youtube_endpoint(
+    request: YouTubeUploadRequest,
+    session_id: str = Depends(get_session_id),
+    client_ip: str = Depends(get_client_ip),
+) -> dict:
+    """
+    YouTube videosu ekler. Adres istekte kontrol edilir; metin (altyazı ya da Whisper) arka planda getirilir.
+    Aynı video oturumda zaten varsa yeni kayıt açılmaz ve yükleme hakkı harcanmaz.
+    """
+    video_id: str = parse_youtube_url(request.url)
+    existing: dict | None = find_existing_youtube_upload(session_id, video_id)
+    if existing is not None:
+        return existing
+    ensure_youtube_available()
+    with reserve_upload(session_id, client_ip):
+        return upload_youtube(session_id, video_id)
 
 
 @router.get("", response_model=list[DocumentStatusResponse])

@@ -13,6 +13,7 @@ from db.documents import (
     get_documents_by_ids,
     list_documents,
 )
+from services.sources.youtube import parse_youtube_url
 from services.sources.pdf import get_pdf_path, get_stored_doc_id, remove_pdf
 from services.vector.qdrant import delete_document_points
 
@@ -30,10 +31,16 @@ def get_document_status(doc_id: str, session_id: str, language: str) -> dict:
 
 
 def _with_error_text(document: dict, language: str) -> dict:
-    """Kayıttaki hata mesajını (anahtar ve parametreler) okunacak metne çevirir."""
-    if not document["error_message"]:
-        return document
-    return {**document, "error_message": decode_message(document["error_message"], language)}
+    """
+    Kullanıcıya dönecek belgeyi kurar: kayıttaki hata mesajını (anahtar ve parametreler) okunacak metne çevirir,
+    YouTube belgesine video kimliğini ekler.
+    """
+    shown: dict = dict(document)
+    if shown["error_message"]:
+        shown["error_message"] = decode_message(shown["error_message"], language)
+    if shown["source_type"] == "youtube":
+        shown["video_id"] = parse_youtube_url(shown["source_path_or_url"])
+    return shown
 
 
 def get_document(doc_id: str, session_id: str) -> dict:
