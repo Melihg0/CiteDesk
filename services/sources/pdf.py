@@ -105,6 +105,61 @@ def get_pdf_page_count(pdf_path: str) -> int:
         return doc.page_count
 
 
+def _join_vertical_text(lines: list[str]) -> list[str]:
+    """
+    Bloğun satırlarını alır; art arda PDF_VERTICAL_TEXT_MIN_LINES ya da daha çok tek karakterli satırı (kenardaki dikey
+    yazı) tek satıra birleştirir. Daha kısa diziler (tek haneli sayı, sayfa numarası) olduğu gibi kalır. Boş satır atılır.
+    """
+    result: list[str] = []
+    run: list[str] = []
+    for line in [*lines, None]:
+        if line is not None and len(line.strip()) == 1:
+            run.append(line.strip())
+            continue
+        # Dikey yazıda kelime arası boşluk satırı olarak gelir: dizinin içindeyse boşluk olur
+        if line is not None and not line.strip() and run:
+            run.append(" ")
+            continue
+        letters: list[str] = [char for char in run if char != " "]
+        if len(letters) >= settings.PDF_VERTICAL_TEXT_MIN_LINES:
+            result.append("".join(run).strip())
+        else:
+            result.extend(letters)
+        run = []
+        if line is not None and line.strip():
+            result.append(line.strip())
+    return result
+
+
+def _column_ordered_text(page: pymupdf.Page) -> str:
+    """
+    Yatay sayfanın (slayt) metnini sütun sırasıyla döndürür: metin blokları sol kenarlarına göre sütunlara ayrılır
+    (PDF_COLUMN_GAP_POINTS), sütunlar soldan sağa, her sütunun blokları yukarıdan aşağıya okunur. Çizim sırası sayıları
+    etiketlerinden ayırdığı için slaytlarda kullanılır.
+    """
+    blocks: list[tuple] = sorted(
+        (block for block in page.get_text("blocks") if block[6] == 0), key=lambda block: block[0],
+    )
+    columns: list[list[tuple]] = []
+    for block in blocks:
+        if columns and block[0] - columns[-1][0][0] <= settings.PDF_COLUMN_GAP_POINTS:
+            columns[-1].append(block)
+        else:
+            columns.append([block])
+    lines: list[str] = []
+    for column in columns:
+        for block in sorted(column, key=lambda block: block[1]):
+            lines.extend(_join_vertical_text(block[4].split("\n")))
+    return "\n".join(lines) + "\n" if lines else ""
+
+
+def _page_text(page: pymupdf.Page) -> str:
+    """Sayfanın metni: yatay sayfada sütun sırası, dikey sayfada MuPDF'in düz metin çıktısı."""
+    if page.rect.width > page.rect.height:
+        return _column_ordered_text(page)
+    return page.get_text("text")
+
+
 def extract_pages_from_pdf(pdf_path: str) -> list[dict]:
     """
     PDF'i açar ve metni olan her sayfayı {"page_number", "text"} olarak döndürür. Toplam metin
@@ -114,7 +169,7 @@ def extract_pages_from_pdf(pdf_path: str) -> list[dict]:
     total_chars: int = 0
     with _open_pdf(pdf_path) as doc:
         for page_index, page in enumerate(doc):
-            text: str = page.get_text("text")
+            text: str = _page_text(page)
             total_chars += len(text)
             if total_chars > settings.MAX_PDF_TEXT_CHARS:
                 raise InvalidInputError("pdf_too_much_text", limit=settings.MAX_PDF_TEXT_CHARS)

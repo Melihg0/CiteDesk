@@ -245,6 +245,10 @@ class Settings:
     PDF_CHECK_TIMEOUT_SECONDS: int = 20  # PDF kontrolü (ayrı süreç) en fazla bu kadar sürer; aşan dosya reddedilir, hak geri verilmez
     PDF_CHECK_MAX_PARALLEL: int = 1      # aynı anda çalışan PDF kontrol süreci (sunucu 1 vCPU, ~1 GB RAM)
     PDF_CHECK_WAIT_SECONDS: int = 30     # boş kontrol yeri için en fazla bekleme; açılmazsa 429
+    # Yatay sayfa (slayt) metni sütun sırasıyla okunur: sol kenarları bu kadar yakın bloklar aynı sütun sayılır (pt)
+    PDF_COLUMN_GAP_POINTS: float = 40.0
+    # Art arda en az bu kadar tek karakterli satır dikey yazı sayılır ve tek satıra birleştirilir
+    PDF_VERTICAL_TEXT_MIN_LINES: int = 3
     TITLE_MAX_CHARS: int = 200  # Belge başlığı (dosya adı) üst sınırı; modellere de bu başlık gider
     # Aynı anda tek yükleme işlenir, diğerleri sırada "processing" bekler: iki iş aynı günlük hakkı "yeter" göremez
     UPLOAD_MAX_PARALLEL_JOBS: int = 1
