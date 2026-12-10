@@ -24,7 +24,8 @@ _STEM_CHARS: int = 5   # Türkçe ekler kelimeyi uzatır: kelimenin ilk 5 harfi 
 
 class WebResearch(NamedTuple):
     """
-    chunks: modele giden sayfa parçaları ({"doc_id", "page_number", "text": parça, "full_text": sayfa metni, "timeline"});
+    chunks: modele giden sayfa parçaları ({"doc_id", "page_number", "text": en kısa parça, "excerpts": sağlayıcı →
+    (parça, bölüm no) (WEB_EXCERPT_CHARS), "full_text": sayfa metni, "timeline"});
     documents: bu parçalar için belge kayıtlarının yerini tutan sözlükler ({"doc_id", "title", "source_type", "url"}).
     """
 
@@ -57,11 +58,15 @@ def research_web(web_query: str, question: str, official_sites: tuple[str, ...] 
     documents: list[dict] = []
     for result, final_url, page in opened:
         doc_id: str = f"web:{len(chunks) + 1}"
-        excerpt, section = pick_excerpt(page.parts, words, settings.WEB_EXCERPT_CHARS)
+        excerpts: dict[str, tuple[str, int]] = {
+            provider: pick_excerpt(page.parts, words, max_chars) for provider, max_chars in settings.WEB_EXCERPT_CHARS.items()
+        }
+        excerpt, section = min(excerpts.values(), key=lambda item: len(item[0]))
         chunks.append({
             "doc_id": doc_id,
             "page_number": section,
             "text": excerpt,
+            "excerpts": excerpts,
             "full_text": page.text,
             "timeline": _section_timeline(page.parts),
         })

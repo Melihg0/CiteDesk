@@ -10,15 +10,18 @@ from services.llm.chain import call_llm
 logger = logging.getLogger(__name__)
 
 
-def route_question(message: str, recent_messages: list[dict], use_web: bool = False) -> QuestionRoute:
+def route_question(
+    message: str, recent_messages: list[dict], use_web: bool = False, summary: str = ""
+) -> QuestionRoute:
     """
-    Sohbetin yeni mesajını son mesajlarla birlikte yardımcı zincire gönderir; modelin verdiği
+    Sohbetin yeni mesajını son mesajlarla (ve varsa eski konuşmanın özetiyle) birlikte yardımcı zincire gönderir; özet
+    yalnızca eski bir konuya geri dönen mesajı ("ilk sorduğum şey") çözmek içindir. Modelin verdiği
     soru türünü (intent), sohbetten bağımsız arama sorusunu (search_query), mesajın dilini
     (language) ve web araması gerekiyorsa arama sorgusunu (web_query) döndürür. use_web kapalıyken model web_query
     alanı olmayan şemayla cevap verir (istek web özelliğinden önceki haliyle aynıdır) ve web_query boş kalır. Küçük model hata verirse cevabı bozmamak için mesajı olduğu gibi yeni soru
     sayar; dil ve web_query boş kalır.
     """
-    messages: list[dict] = _build_route_messages(message, recent_messages, use_web)
+    messages: list[dict] = _build_route_messages(message, recent_messages, use_web, summary)
     try:
         reply, _ = call_llm(
             "helper",
@@ -39,20 +42,28 @@ def route_question(message: str, recent_messages: list[dict], use_web: bool = Fa
         return QuestionRoute(intent="new_question", search_query=message, language="", web_query="")
 
 
-def _build_route_messages(message: str, recent_messages: list[dict], use_web: bool = False) -> list[dict]:
+def _build_route_messages(
+    message: str, recent_messages: list[dict], use_web: bool = False, summary: str = ""
+) -> list[dict]:
     """
-    Soru çözümleme isteğini kurar. ROUTER_MAX_INPUT_TOKENS aşılırsa önceki mesajlar önce kısaltılır,
-    sonra çıkarılır; yeni mesaj olduğu gibi kalır.
+    Soru çözümleme isteğini kurar. Özet varsa istek ROUTER_MAX_INPUT_TOKENS + ROUTER_SUMMARY_EXTRA_TOKENS bütçesine
+    önce özetle (önceki mesajlar kısaltılarak) sığdırılır; sığmazsa özetsiz kurulur. Özetsiz istekte bütçe
+    ROUTER_MAX_INPUT_TOKENS: önceki mesajlar önce kısaltılır, sonra çıkarılır; yeni mesaj olduğu gibi kalır.
     """
-    history_limits: tuple[int, ...] = (settings.ROUTER_MESSAGE_MAX_CHARS, settings.ROUTER_SHORT_MESSAGE_MAX_CHARS, 0)
-    for max_chars in history_limits:
+    full, short = settings.ROUTER_MESSAGE_MAX_CHARS, settings.ROUTER_SHORT_MESSAGE_MAX_CHARS
+    attempts: list[tuple[int, str]] = ([(full, summary), (short, summary)] if summary else []) + [(full, ""), (short, ""), (0, "")]
+    for max_chars, used_summary in attempts:
         lines: list[str] = format_message_lines(recent_messages, max_chars) if max_chars else []
         history: str = "\n".join(lines) or "(none)"
+        content: str = f"RECENT MESSAGES:\n{history}\n\nNEW MESSAGE:\n{message}"
+        if used_summary:
+            content = f"EARLIER CONVERSATION SUMMARY:\n{used_summary}\n\n{content}"
         messages: list[dict] = [
-            {"role": "system", "content": get_question_route_prompt(use_web)},
-            {"role": "user", "content": f"RECENT MESSAGES:\n{history}\n\nNEW MESSAGE:\n{message}"},
+            {"role": "system", "content": get_question_route_prompt(use_web, with_summary=bool(used_summary))},
+            {"role": "user", "content": content},
         ]
-        if count_prompt_tokens(messages) <= settings.ROUTER_MAX_INPUT_TOKENS:
+        budget: int = settings.ROUTER_MAX_INPUT_TOKENS + (settings.ROUTER_SUMMARY_EXTRA_TOKENS if used_summary else 0)
+        if count_prompt_tokens(messages) <= budget:
             break
     return messages
 

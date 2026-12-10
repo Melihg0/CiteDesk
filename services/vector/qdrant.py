@@ -5,7 +5,9 @@ from contextlib import contextmanager
 import httpx
 from qdrant_client.common.client_exceptions import ResourceExhaustedResponse
 from qdrant_client.http.exceptions import ApiException
-from qdrant_client.http.models import MatchAny, PointStruct, Filter, FieldCondition, FilterSelector
+from qdrant_client.http.models import (
+    FieldCondition, Filter, FilterSelector, MatchAny, MatchValue, PointStruct, QueryRequest
+)
 
 from core.config import settings
 from core.deadline import require_time
@@ -152,23 +154,30 @@ def _payload_chunk(payload: dict) -> dict:
 # =====================================================================
 # 3. ADIM: SORU VEKTÖRÜNE EN YAKIN PARÇALARI QDRANT'TAN ÇEKME
 # =====================================================================
-def search_similar_chunks_in_qdrant(
-       collection_name: str,
-       doc_ids: list[str],
-       query_vector: list[float],
-) -> list[dict]:
+def search_chunks_per_document(
+    collection_name: str,
+    doc_ids: list[str],
+    query_vector: list[float],
+    limit: int,
+) -> dict[str, list[dict]]:
     """
-    Qdrant koleksiyonunda verilen doc_ids'ye ait en benzer chunkslari
-    cosine distance kullanarak arar ve döndürür.
+    Aynı sorgu vektörüyle koleksiyondaki her belgede ayrı arar (tek toplu istek, cosine). Her belge için en benzer
+    en fazla limit chunk'ı skor sırasıyla döndürür: {doc_id: [chunk, ...]}; her chunk'ta "score" (cosine) vardır.
+    Belge başına arama, çok belgeli sohbette chunk'ların hepsinin tek belgeden gelmesini önlemek içindir.
     """
     require_time(settings.QDRANT_TIMEOUT_SECONDS)
-    with _translate_qdrant_errors():
-        response = qdrant_client.query_points(
-            collection_name=collection_name,
+    requests: list[QueryRequest] = [
+        QueryRequest(
             query=query_vector,
-            query_filter=Filter(
-                must=[ FieldCondition( key="doc_id", match=MatchAny(any=doc_ids) )]
-            ),
-            limit =settings.TOP_K_CHUNKS
+            filter=Filter(must=[FieldCondition(key="doc_id", match=MatchValue(value=doc_id))]),
+            limit=limit,
+            with_payload=True,
         )
-    return [{**_payload_chunk(point.payload), "score": point.score} for point in response.points]
+        for doc_id in doc_ids
+    ]
+    with _translate_qdrant_errors():
+        responses = qdrant_client.query_batch_points(collection_name=collection_name, requests=requests)
+    return {
+        doc_id: [{**_payload_chunk(point.payload), "score": point.score} for point in response.points]
+        for doc_id, response in zip(doc_ids, responses)
+    }

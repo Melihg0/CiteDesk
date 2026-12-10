@@ -90,7 +90,8 @@ def answer_chat(request: ChatRequest, session_id: str, documents: list[dict], ui
     yeniden anlatılır. Diğer mesajlarda önce küçük model mesajın türünü belirler; "document_overview"
     ise belgelerin hazır ön özeti gösterilir, değilse chunk'lardan (ve web araması açık ve gerekliyse web sayfalarından)
     cevap üretilir. Cevap modeline hafıza olarak
-    eski konuşmanın özeti ve özetlenmemiş son mesajlar gider; soru çözümleme yalnızca son mesajları görür.
+    eski konuşmanın özeti ve özetlenmemiş son mesajlar gider; soru çözümleme son mesajları ve (eski konuya dönen
+    mesajı çözmek için) özeti görür.
     Cevap hazır olunca soru-cevap kaydedilir (hata olursa hiçbir şey kaydedilmez) ve özet arka plana verilir.
     ui_language yalnızca sabit "bulunamadı" metninin dilidir; cevabın dili sorudan gelir.
     """
@@ -110,7 +111,7 @@ def answer_chat(request: ChatRequest, session_id: str, documents: list[dict], ui
         answer = simplify_answer(*previous, request.doc_ids, language)
     else:
         route: QuestionRoute = route_question(
-            request.message, history[-settings.CHAT_MEMORY_KEEP_MESSAGES:], use_web=request.use_web
+            request.message, history[-settings.CHAT_MEMORY_KEEP_MESSAGES:], use_web=request.use_web, summary=summary
         )
         language = route.language
         if route.intent == "simplify":
@@ -200,10 +201,10 @@ def _answer_from_chunks(
     used_previous_chunks: bool = bool(chunks)
     web_search: Future[tuple[WebResearch | None, str]] | None = _start_web_research(request, route)
     if not chunks:
-        chunks = retrieve_relevant_chunks(search_text, documents)   # hata olursa arka plandaki web işi beklenmez
+        chunks = _search_documents(search_text, documents)   # hata olursa arka plandaki web işi beklenmez
     web, web_status = web_search.result() if web_search else (None, "")
     if web is not None:
-        chunks = chunks[:settings.WEB_DOC_CHUNKS]   # web parçaları da aynı giriş bütçesine girer
+        chunks = chunks[:max(settings.WEB_DOC_CHUNKS.values())]   # web parçaları da aynı giriş bütçesine girer
 
     if chunks or web is not None:
         answer: GeneratedAnswer = generate_answer(
@@ -222,10 +223,10 @@ def _answer_from_chunks(
     ):
         logger.info("Devam sorusu cevapsız kaldı, belgede aranıyor")
         try:
-            new_chunks: list[dict] = retrieve_relevant_chunks(search_text, documents)
+            new_chunks: list[dict] = _search_documents(search_text, documents)
             if new_chunks:
                 retry: GeneratedAnswer = generate_answer(
-                    new_chunks[:settings.WEB_DOC_CHUNKS] if web is not None else new_chunks,
+                    new_chunks[:max(settings.WEB_DOC_CHUNKS.values())] if web is not None else new_chunks,
                     documents, question, history, route.language, summary, web, legal_brief,
                 )
                 if retry.response.status == "found":
@@ -234,6 +235,11 @@ def _answer_from_chunks(
             logger.warning(f"Yedek arama başarısız, ilk cevap dönülüyor: {error!r}")
 
     return answer._replace(web_status=web_status) if web is None else answer
+
+
+def _search_documents(search_text: str, documents: list[dict]) -> list[dict]:
+    """Belgelerde arar; sağlayıcıların en büyük chunk sınırı kadar getirir (her sağlayıcı kendi sınırına indirir)."""
+    return retrieve_relevant_chunks(search_text, documents, limit=max(settings.RAG_CHAT_MAX_CHUNKS.values()))
 
 
 def _start_web_research(

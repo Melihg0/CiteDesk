@@ -211,12 +211,13 @@ def format_simplify_request(question: str, answer: str, explanation: str, passag
     return "\n\n".join(sections)
 
 
-def get_question_route_prompt(use_web: bool = False) -> str:
+def get_question_route_prompt(use_web: bool = False, with_summary: bool = False) -> str:
     """
     Küçük modelin kullanacağı İngilizce talimatı döndürür: sohbetin yeni mesajını sohbetten
     bağımsız bir arama sorusuna çevirir (search_query), türünü (intent) ve dilini (language) belirler.
     Web araması açıksa (use_web) dördüncü alan olarak web aramasının gerekip gerekmediğine karar verir (web_query);
-    kapalıyken metin bu alan eklenmeden önceki haliyle aynıdır.
+    kapalıyken metin bu alan eklenmeden önceki haliyle aynıdır. with_summary ise istekte eski konuşmanın özeti de
+    vardır: özet yalnızca eski bir konuya geri dönen mesajı çözmek için kullanılır; özetsiz sohbette metin aynıdır.
     """
     prompt: str = """You rewrite the latest message of a document question-answering conversation so that it can be understood on its own, and you classify it. You receive RECENT MESSAGES (they may be empty) and the NEW MESSAGE.
 
@@ -231,9 +232,17 @@ Return three fields:
     if use_web:
         prompt = prompt.replace("Return three fields:", "Return four fields:") + """
 4. web_query: decide whether answering the NEW MESSAGE needs a web search. Write a short search-engine query (a few words that name the subject explicitly, no pronouns) only when the user explicitly asks to search the web or the internet, or when the answer depends on current or recent information that a document cannot hold: news, prices, exchange rates, the latest version of something, today's status. Write the query in the language most likely to find the answer. Return an empty string for everything else, in particular when the message asks what the uploaded documents say, report or contain, or how something was done in them, and whenever you are unsure."""
-    return prompt + """
+    prompt += """
 
 RECENT MESSAGES are only for understanding references and the language of very short messages. Do not answer the question."""
+    if with_summary:
+        prompt = prompt.replace(
+            "You receive RECENT MESSAGES (they may be empty) and the NEW MESSAGE.",
+            "You receive an EARLIER CONVERSATION SUMMARY, RECENT MESSAGES (they may be empty) and the NEW MESSAGE.",
+        ) + """
+
+EARLIER CONVERSATION SUMMARY describes the older part of the conversation. Use it only when the NEW MESSAGE refers back to something that is not in RECENT MESSAGES (for example "the first thing I asked", "the topic from the beginning"): then name that earlier topic explicitly in search_query. In every other case ignore the summary: it must not change the intent and must not add anything to search_query."""
+    return prompt
 
 
 def get_chat_summary_prompt() -> str:

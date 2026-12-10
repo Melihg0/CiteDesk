@@ -6,6 +6,7 @@ import threading
 from core.config import settings
 from core.errors import ConflictError, NotFoundError
 from core.messages import decode_message, encode_message
+from db.chunk_search import delete_search_chunks
 from db.legal import delete_legal_analyses_for_document
 from db.documents import (
     delete_document_record,
@@ -80,25 +81,30 @@ def delete_document(doc_id: str, session_id: str) -> None:
 
 def remove_document(document: dict) -> None:
     """
-    Belgenin verisini Qdrant noktaları, PDF dosyası, hukuk analizleri, SQLite kaydı sırasıyla siler. Bir adım hata
-    verirse sonrakiler çalışmaz; kayıt durduğu için silme yeniden denenebilir.
+    Belgenin verisini Qdrant noktaları, PDF dosyası, hukuk analizleri, kelime araması satırları, SQLite kaydı
+    sırasıyla siler. Bir adım hata verirse sonrakiler çalışmaz; kayıt durduğu için silme yeniden denenebilir.
     """
     delete_document_points(document["doc_id"], document["qdrant_collection"])
     remove_pdf(document["doc_id"])   # başarısız belgede dosya zaten silinmiştir
     delete_legal_analyses_for_document(document["doc_id"])
+    delete_search_chunks(document["doc_id"])
     delete_document_record(document["doc_id"])
 
 
 def discard_failed_document(doc_id: str, written_collection: str | None) -> None:
     """
-    İşlenemeyen belgenin dosyasını ve yazılmış noktalarını siler; kayıt kalır. Silme hata verirse yalnızca
-    log'a yazılır: kayıt durduğu için oturum temizliği yeniden siler.
+    İşlenemeyen belgenin dosyasını, kelime araması satırlarını ve yazılmış noktalarını siler; kayıt kalır. Silme
+    hata verirse yalnızca log'a yazılır: kayıt durduğu için oturum temizliği yeniden siler.
     """
     # Ayrı bloklar: Qdrant'a ulaşılamaması dosyanın silinmesini engellemesin
     try:
         remove_pdf(doc_id)
     except OSError:
         logger.exception(f"Başarısız belgenin dosyası silinemedi (doc_id={doc_id})")
+    try:
+        delete_search_chunks(doc_id)
+    except Exception:
+        logger.exception(f"Başarısız belgenin kelime araması satırları silinemedi (doc_id={doc_id})")
     if written_collection:
         try:
             delete_document_points(doc_id, written_collection)

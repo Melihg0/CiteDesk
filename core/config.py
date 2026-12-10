@@ -194,11 +194,11 @@ class Settings:
     WEB_PAGES_TO_USE: int = 3                       # modele giden sayfa sayısı (arama sırasına göre okunabilen ilk sayfalar)
     WEB_PAGE_FETCH_TIMEOUT_SECONDS: int = 8         # bir sayfanın getirme süresi (sayfalar paralel açılır)
     WEB_PAGES_WAIT_SECONDS: int = 10                # sayfaların açılmasını beklemenin üst sınırı; takılan sayfa bırakılır
-    WEB_EXCERPT_CHARS: int = 1200                   # sayfa başına modele giden parça
+    WEB_EXCERPT_CHARS: dict[str, int] = {"gemini": 1200, "groq": 1200}   # sayfa başına modele giden parça (sağlayıcıya göre)
     WEB_EXCERPT_ENOUGH_CHARS: int = 600             # parça seçiminde puanı eşit pencerelerden daha uzunu tercih edilir; bu uzunluktan sonrası eşit sayılır
     WEB_EXCERPT_MIN_WORD_CHARS: int = 4             # soru kelimelerinde en kısa kelime (örtüşme puanı için)
     WEB_QUOTE_MAX_COUNT: int = 2                    # kullanıcıya gösterilen en fazla doğrulanmış web alıntısı
-    WEB_DOC_CHUNKS: int = 3                         # web araması varken cevaba giren belge chunk'ı (giriş bütçesi için)
+    WEB_DOC_CHUNKS: dict[str, int] = {"gemini": 3, "groq": 3}   # web araması varken cevaba giren belge chunk'ı (sağlayıcıya göre)
     # Database and file paths
     SQLITE_DB_PATH: str = os.path.join("db", "citedesk.db")
     UPLOAD_DIR: str = "uploads"
@@ -260,6 +260,11 @@ class Settings:
     RAG_CHAT_TEMPERATURE: float = 0.3           # Alıntı doğruluğu için düşük
     RAG_CHAT_MAX_INPUT_TOKENS: dict[str, int] = {"gemini": 5200, "groq": 5200}
     RAG_CHAT_MAX_CHUNKS: dict[str, int] = {"gemini": 4, "groq": 4}
+    RAG_CHAT_MEMORY_MESSAGE_MAX_CHARS: dict[str, int] = {"gemini": 900, "groq": 900}  # hafızadaki her mesaj
+    # Arama sonucundaki her chunk'ın belgedeki önceki ve sonraki chunk'ı da gider (bölünmüş cümle, tablo, slayt)
+    RAG_CHAT_NEIGHBOR_CHUNKS: dict[str, bool] = {"gemini": False, "groq": False}
+    # Seçili belgelerin metninin tamamı bu sınırın (token) altındaysa arama sonucu yerine hepsi gider; 0: kapalı
+    RAG_CHAT_FULL_TEXT_MAX_TOKENS: dict[str, int] = {"gemini": 0, "groq": 0}
     RAG_CHAT_MAX_COMPLETION_TOKENS: int = 1800  # Cevap üst sınırı (düşünme dahil)
 
     # Hukuk analizi (services/legal/): Gemini'ye belgenin tamamı (bütçeyi aşmazsa), Groq yedeğine belgenin bir kısmı gider. Arka planda,
@@ -304,6 +309,14 @@ class Settings:
 
     # Sohbet retrieval ayarları
     RRF_K: int = 60  # Reciprocal Rank Fusion sabiti: puan = 1 / (RRF_K + sıra)
+    # Kelime araması (SQLite FTS5): rakamsız ve en az KEYWORD_PREFIX_MIN_WORD_CHARS harfli kelimeler ilk
+    # KEYWORD_PREFIX_CHARS harfiyle önek olarak aranır (Türkçe ekler); sorguya en fazla KEYWORD_MAX_TERMS kelime girer
+    KEYWORD_PREFIX_CHARS: int = 5
+    KEYWORD_PREFIX_MIN_WORD_CHARS: int = 4
+    KEYWORD_MAX_TERMS: int = 40
+    # Çok belgeli aramada (aynı embedding modelindeki belgeler) en iyi skora bu kadar yakın her belgenin en iyi
+    # chunk'ı önce alınır
+    CHUNK_SHARE_SCORE_MARGIN: float = 0.10
 
     # Alıntı kontrolü (services/chat/quote_check.py)
     QUOTE_MAX_COUNT: int = 3           # Kullanıcıya gösterilen en fazla doğrulanmış alıntı
@@ -331,6 +344,7 @@ class Settings:
 
     # Soru çözümleme (küçük model, services/chat/question_rewrite.py)
     ROUTER_MAX_INPUT_TOKENS: int = 1400
+    ROUTER_SUMMARY_EXTRA_TOKENS: int = 500     # Sohbet özeti varsa giriş bütçesine eklenir (özet ~220 token + kural)
     ROUTER_MAX_COMPLETION_TOKENS: int = 800    # Soru çözümleme cevabı üst sınırı (reasoning dahil)
     ROUTER_TEMPERATURE: float = 0.0            # Aynı mesaja hep aynı sonucu versin
     ROUTER_MESSAGE_MAX_CHARS: int = 600        # Küçük modele giden her önceki mesajın en fazla karakter sayısı

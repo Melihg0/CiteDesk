@@ -37,6 +37,7 @@ from services.sources.source_types import ExtractedSource, SourceType
 from services.sources.web import check_web, chunk_web_parts, extract_web
 from services.sources.youtube import check_youtube, extract_youtube
 from services.sources.youtube_download import build_watch_url
+from services.vector.keyword import index_document_chunks
 from services.vector.qdrant import save_document_to_qdrant
 
 logger = logging.getLogger(__name__)
@@ -194,10 +195,10 @@ def process_document_in_background(
         doc_id: str, source_type: str, title: str, location: str, chunks: list[dict] | None
 ) -> None:
     """
-    Yüklemenin yavaş kısmı: (gerekirse metin çıkarma ve chunk'lama), embedding, Qdrant kaydı, ön özet,
-    'ready' durumu. Ön özet 'ready'den önce üretilir; belge hazır göründüğünde özeti de yazılmış olur.
+    Yüklemenin yavaş kısmı: (gerekirse metin çıkarma ve chunk'lama), embedding, Qdrant kaydı, kelime araması
+    tablosu, ön özet, 'ready' durumu. Ön özet 'ready'den önce üretilir; belge hazır göründüğünde özeti de yazılmış olur.
     Özet hatası belgeyi bozmaz. Başka bir hatada belge 'failed' olur, hata log'a yazılır; yazılmış
-    Qdrant noktaları ve dosyası silinir.
+    Qdrant noktaları, kelime araması satırları ve dosyası silinir.
     """
     written_collection: str | None = None  # Qdrant'a yazma başladıysa noktaların bulunabileceği koleksiyon
     try:
@@ -208,6 +209,7 @@ def process_document_in_background(
         vectors, used_model = generate_document_embeddings(chunks, title)
         written_collection = settings.EMBEDDING_MODELS[used_model]["collection"]
         target_collection: str = save_document_to_qdrant(doc_id, chunks, vectors, used_model)
+        index_document_chunks(doc_id, chunks)
         generate_initial_summary(doc_id, title, chunks)
         mark_document_ready(doc_id, used_model, target_collection, len(chunks))
     except Exception as error:

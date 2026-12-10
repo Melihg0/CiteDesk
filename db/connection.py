@@ -107,6 +107,19 @@ def init_sqlite() -> None:
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
             )
         """)
+        # Kelime araması (FTS5, BM25): yalnızca search_text (normalleştirilmiş chunk metni) dizinlenir; diğer sütunlar
+        # chunk'ın kendisidir (komşu chunk ve belgenin tamamı Qdrant'a gitmeden buradan okunur)
+        conn.execute("""
+            CREATE VIRTUAL TABLE IF NOT EXISTS chunk_search USING fts5 (
+                search_text,
+                doc_id UNINDEXED,
+                chunk_index UNINDEXED,
+                page_number UNINDEXED,
+                text UNINDEXED,
+                timeline_json UNINDEXED,
+                tokenize = 'unicode61 remove_diacritics 2'
+            )
+        """)
         conn.execute("CREATE INDEX IF NOT EXISTS idx_documents_session ON documents (session_id)")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_legal_analyses_doc ON legal_analyses (doc_id)")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_chats_session ON chats (session_id)")
