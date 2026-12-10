@@ -1,6 +1,6 @@
 import logging
+import math
 import unicodedata
-from difflib import SequenceMatcher
 from typing import NamedTuple
 
 from core.config import settings
@@ -80,6 +80,37 @@ def locate_timeline_second(normalized_chunk: str, start: int, timeline: list[lis
     return second
 
 
+def find_fuzzy_match(haystack: str, quote: str) -> tuple[int, int] | None:
+    """
+    haystack ile alıntının en uzun ortak parçası alıntının en az QUOTE_FUZZY_RATIO'su kadarsa parçanın haystack'teki
+    (başlangıç, uzunluk) ikilisini, değilse None döndürür. Bu uzunluktaki (needed) her ortak parça alıntının ortasındaki
+    [L - needed, needed) kısmını içerir (oran 0,5'ten büyük olmalı): o kısım birebir aranır, bulunduğu her yerde parça
+    iki yana genişletilir. Maliyet metin uzunluğuyla doğrusaldır; tekrarlı metinde en çok QUOTE_FUZZY_MAX_SPOTS yere bakılır.
+    """
+    length: int = len(quote)
+    needed: int = math.ceil(settings.QUOTE_FUZZY_RATIO * length)
+    core_start: int = length - needed
+    core: str = quote[core_start:needed]
+    best: tuple[int, int] | None = None
+    position: int = haystack.find(core)
+    for _ in range(settings.QUOTE_FUZZY_MAX_SPOTS):
+        if position < 0:
+            break
+        left: int = 0
+        while left < core_start and left < position and haystack[position - left - 1] == quote[core_start - left - 1]:
+            left += 1
+        core_end: int = position + len(core)
+        right: int = 0
+        while needed + right < length and core_end + right < len(haystack) \
+                and haystack[core_end + right] == quote[needed + right]:
+            right += 1
+        size: int = left + len(core) + right
+        if size >= needed and (best is None or size > best[1]):
+            best = (position - left, size)
+        position = haystack.find(core, position + 1)
+    return best
+
+
 def check_quotes(
     quotes: list[str], chunks: list[dict], documents: list[dict], max_count: int = settings.QUOTE_MAX_COUNT
 ) -> list[dict]:
@@ -114,11 +145,10 @@ def check_quotes(
             found: bool = exact
             if not found and len(quote_normalized) >= settings.QUOTE_FUZZY_MIN_CHARS:
                 source_text, haystack = chunk["text"], chunk_normalized
-                longest_match = SequenceMatcher(
-                    None, haystack, quote_normalized, autojunk=False
-                ).find_longest_match(0, len(haystack), 0, len(quote_normalized))
-                found = longest_match.size >= settings.QUOTE_FUZZY_RATIO * len(quote_normalized)
-                start, size = longest_match.a, longest_match.size
+                fuzzy: tuple[int, int] | None = find_fuzzy_match(haystack, quote_normalized)
+                found = fuzzy is not None
+                if found:
+                    start, size = fuzzy
 
             if found:
                 doc_info: dict = documents_by_id.get(chunk["doc_id"], {})

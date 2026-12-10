@@ -326,6 +326,7 @@ class Settings:
     QUOTE_FUZZY_RATIO: float = 0.85    # Bulanık eşleşmede en uzun ortak parça, alıntı uzunluğunun en az bu oranı olmalı
     QUOTE_MIN_CHARS: int = 10          # Birebir bulunan alıntı için en kısa uzunluk (daha kısası reddedilir)
     QUOTE_FUZZY_MIN_CHARS: int = 20    # Bulanık eşleşme yalnızca bu uzunluk ve üstündeki alıntılara uygulanır
+    QUOTE_FUZZY_MAX_SPOTS: int = 50    # Bulanık eşleşmede alıntının ortası bir chunk'ta en çok bu kadar yerde denenir (tekrarlı metin)
 
     # Sohbet hafızası
     CHAT_MEMORY_KEEP_MESSAGES: int = 2         # Soru çözümlemenin gördüğü ve özetlemeden sonra ham kalan son mesajlar
