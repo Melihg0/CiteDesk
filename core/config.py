@@ -199,6 +199,8 @@ class Settings:
     WEB_EXCERPT_MIN_WORD_CHARS: int = 4             # soru kelimelerinde en kısa kelime (örtüşme puanı için)
     WEB_QUOTE_MAX_COUNT: int = 2                    # kullanıcıya gösterilen en fazla doğrulanmış web alıntısı
     WEB_DOC_CHUNKS: dict[str, int] = {"gemini": 3, "groq": 3}   # web araması varken cevaba giren belge chunk'ı (sağlayıcıya göre)
+    # Web araması varken de belgelerin metninin tamamı (RAG_CHAT_FULL_TEXT_MAX_TOKENS'a sığıyorsa) gitsin mi; kapalıysa WEB_DOC_CHUNKS
+    WEB_DOC_FULL_TEXT: dict[str, bool] = {"gemini": False, "groq": False}
     # Database and file paths
     SQLITE_DB_PATH: str = os.path.join("db", "citedesk.db")
     UPLOAD_DIR: str = "uploads"

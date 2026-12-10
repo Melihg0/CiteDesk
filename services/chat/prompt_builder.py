@@ -30,24 +30,40 @@ def build_chat_messages(
     ]
 
 
+def full_text_chunks(provider: str, documents: list[dict]) -> list[dict] | None:
+    """
+    RAG_CHAT_FULL_TEXT_MAX_TOKENS[provider] doluysa, seçili belgelerin hepsinin satırları kelime araması tablosunda varsa ve
+    metinlerinin toplamı bu sınırın altındaysa belgelerin bütün chunk'larını (belge belge, sırasıyla) döndürür; değilse None.
+    """
+    limit: int = settings.RAG_CHAT_FULL_TEXT_MAX_TOKENS[provider]
+    if not limit or not documents:
+        return None
+    stored: list[dict] = get_ordered_chunks([doc["doc_id"] for doc in documents])
+    if {chunk["doc_id"] for chunk in stored} != {doc["doc_id"] for doc in documents}:
+        return None   # satırı olmayan belge var (kelime araması tablosundan önce yüklenmiş)
+    tokens: int = count_prompt_tokens([{"content": chunk["text"]} for chunk in stored])
+    if tokens > limit:
+        return None
+    logger.info(f"Belgelerin tamamı gidiyor ({provider}): {len(stored)} chunk, yaklaşık {tokens} token")
+    return stored
+
+
 def select_document_chunks(provider: str, chunks: list[dict], documents: list[dict]) -> list[dict]:
     """
-    Sağlayıcıya (provider) gidecek belge chunk'larını seçer. RAG_CHAT_FULL_TEXT_MAX_TOKENS[provider] doluysa ve seçili
-    belgelerin metninin tamamı bu sınırın altındaysa belgelerin bütün chunk'ları (belge belge, sırasıyla) gider; değilse
-    arama sonucunun ilk RAG_CHAT_MAX_CHUNKS[provider] chunk'ı. RAG_CHAT_NEIGHBOR_CHUNKS[provider] açıksa her chunk'ın
-    belgedeki önceki ve sonraki chunk'ı da (bölünmüş cümle, tablo, slayt için) yanına eklenir. Chunk'lar kelime araması
-    tablosundan okunur; belgenin satırları yoksa arama sonucu olduğu gibi kullanılır.
+    Sağlayıcıya (provider) gidecek belge chunk'larını seçer: belgelerin metninin tamamı sığıyorsa hepsi (full_text_chunks),
+    değilse arama sonucunun ilk RAG_CHAT_MAX_CHUNKS[provider] chunk'ı. RAG_CHAT_NEIGHBOR_CHUNKS[provider] açıksa her chunk'ın
+    belgedeki önceki ve sonraki chunk'ı da (bölünmüş cümle, tablo, slayt için) yanına eklenir; belgenin satırları yoksa
+    arama sonucu olduğu gibi kullanılır.
     """
+    full: list[dict] | None = full_text_chunks(provider, documents)
+    if full is not None:
+        return full
     selected: list[dict] = chunks[:settings.RAG_CHAT_MAX_CHUNKS[provider]]
-    full_text_limit: int = settings.RAG_CHAT_FULL_TEXT_MAX_TOKENS[provider]
-    needs_stored: bool = bool(full_text_limit) or settings.RAG_CHAT_NEIGHBOR_CHUNKS[provider]
-    stored: list[dict] = get_ordered_chunks([doc["doc_id"] for doc in documents]) if needs_stored and documents else []
-    if full_text_limit and stored and {chunk["doc_id"] for chunk in stored} == {doc["doc_id"] for doc in documents}:
-        tokens: int = count_prompt_tokens([{"content": chunk["text"]} for chunk in stored])
-        if tokens <= full_text_limit:
-            logger.info(f"Belgelerin tamamı gidiyor ({provider}): {len(stored)} chunk, yaklaşık {tokens} token")
-            return stored
-    if not settings.RAG_CHAT_NEIGHBOR_CHUNKS[provider] or not stored:
+    stored: list[dict] = (
+        get_ordered_chunks([doc["doc_id"] for doc in documents])
+        if settings.RAG_CHAT_NEIGHBOR_CHUNKS[provider] and documents else []
+    )
+    if not stored:
         return selected
     by_position: dict[tuple[str, int], dict] = {(chunk["doc_id"], chunk["chunk_index"]): chunk for chunk in stored}
     expanded: dict[tuple, dict] = {}
@@ -74,7 +90,8 @@ def fit_chat_prompt(
 ) -> tuple[list[dict], list[dict]]:
     """
     Sohbet isteğini provider'ın ("gemini" / "groq") bütçesine sığdırarak kurar. Önce belge chunk'ları
-    sağlayıcıya göre seçilir (select_document_chunks; web parçaları varken yalnızca ilk WEB_DOC_CHUNKS[provider] chunk);
+    sağlayıcıya göre seçilir (select_document_chunks; web parçaları varken WEB_DOC_FULL_TEXT[provider] açık ve metnin
+    tamamı sığıyorsa hepsi, değilse ilk WEB_DOC_CHUNKS[provider] chunk);
     extra_chunks (web parçaları, sağlayıcının parça uzunluğuyla) chunk sınırına sayılmaz ve belge chunk'larının arkasına eklenir. Giriş bütçesi (RAG_CHAT_MAX_INPUT_TOKENS) aşılırsa sırayla: hafızadaki
     mesajlar en eskiden atılır (son CHAT_MEMORY_MIN_MESSAGES kalır), kalanlar kısaltılır, eski konuşma
     özeti (summary_block) atılır, en son en düşük sıradaki chunk atılır. fixed_block (hukuk sohbetinde analizin kısa
@@ -86,10 +103,12 @@ def fit_chat_prompt(
         if provider in chunk.get("excerpts", {}) else chunk
         for chunk in extra_chunks or []
     ]
-    chunks = (
-        chunks[:settings.WEB_DOC_CHUNKS[provider]] if web_chunks
-        else select_document_chunks(provider, chunks, own_documents)
-    ) + web_chunks
+    if web_chunks:
+        full: list[dict] | None = full_text_chunks(provider, own_documents) if settings.WEB_DOC_FULL_TEXT[provider] else None
+        document_chunks: list[dict] = full if full is not None else chunks[:settings.WEB_DOC_CHUNKS[provider]]
+    else:
+        document_chunks = select_document_chunks(provider, chunks, own_documents)
+    chunks = document_chunks + web_chunks
     budget: int = settings.RAG_CHAT_MAX_INPUT_TOKENS[provider]
     message_chars: int = settings.RAG_CHAT_MEMORY_MESSAGE_MAX_CHARS[provider]
     original_size: tuple[int, int] = (len(history), len(chunks))
