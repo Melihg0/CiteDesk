@@ -212,14 +212,16 @@ def _record_failure(model: str, reason: FailureReason, count_streak: bool = True
     """
     Başarısızlık nedenine göre modeli ya da sağlayıcısını bir süre atlanacak diye işaretler. count_streak False ise
     (aynı çağrıda modelin yeniden denemesi) yoğunluk hatası art arda hata dizisine eklenmez: bir çağrı tek hata sayılır.
+    Uzun soğumadan sonra dizi sürer: cevap gelene kadar her yoğunluk hatası yine uzun soğuma verir.
     """
     with _lock:
         key: str = model
         seconds: int = settings.LLM_COOLDOWN_SECONDS
         if reason == FailureReason.OVERLOADED:
-            if count_streak:
-                _overload_streak[model] = _overload_streak.get(model, 0) + 1
-            if _overload_streak[model] >= settings.LLM_OVERLOAD_STREAK_LIMIT:
+            # Yeniden denemenin dizisi olmayabilir: bozuk cevap (_record_reply) diziyi silmiş olabilir
+            streak: int = _overload_streak.get(model, 0) + int(count_streak)
+            _overload_streak[model] = streak
+            if streak >= settings.LLM_OVERLOAD_STREAK_LIMIT:
                 seconds = settings.LLM_OVERLOAD_COOLDOWN_SECONDS
         elif reason == FailureReason.UNREACHABLE:
             key = provider_of(model)
