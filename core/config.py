@@ -26,6 +26,7 @@ class Settings:
     LIMIT_WINDOW_SECONDS: int = 24 * 60 * 60
     LIMIT_UPLOADS: int = 5
     LIMIT_QUESTIONS: int = 30
+    LIMIT_REJECTED_UPLOADS: int = 20  # dosyası/adresi reddedilen yükleme; dolunca yükleme 429 (hak geri verilse de sayılır)
     LIMIT_IPV6_PREFIX: int = 64  # aynı ön ekteki IPv6 adresleri tek istemci sayılır
 
     GROQ_API_KEY = os.getenv("GROQ_API_KEY")

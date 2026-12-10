@@ -1,6 +1,6 @@
 """
-Oturum ve IP başına yükleme ve soru sınırları: kayan pencere sayaçları. Bellekte tutulur (tek worker),
-sunucu yeniden başlayınca sıfırlanır. Belge ya da sohbet silmek hakkı geri vermez.
+Oturum ve IP başına yükleme, soru ve reddedilen yükleme sınırları: kayan pencere sayaçları. Bellekte tutulur
+(tek worker), sunucu yeniden başlayınca sıfırlanır. Belge ya da sohbet silmek hakkı geri vermez.
 """
 import ipaddress
 import math
@@ -11,10 +11,16 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 
 from core.config import settings
-from core.errors import CostlyInputError, TooManyRequestsError
+from core.errors import CostlyInputError, FileTooLargeError, InvalidInputError, TooManyRequestsError
 
 UPLOAD: str = "upload"
 QUESTION: str = "question"
+REJECTED_UPLOAD: str = "rejected_upload"  # dosyası ya da adresi reddedilen yükleme (hak geri verilse de sayılır)
+LIMIT_MESSAGE_KEYS: dict[str, str] = {
+    UPLOAD: "limit_uploads",
+    QUESTION: "limit_questions",
+    REJECTED_UPLOAD: "limit_rejected_uploads",
+}
 
 # (işlem, anahtar) -> penceredeki kullanım zamanları, eskiden yeniye
 _events: dict[tuple[str, str], deque[float]] = {}
@@ -42,17 +48,21 @@ def normalize_ip(host: str | None) -> str:
 @contextmanager
 def reserve_upload(session_id: str, client_ip: str) -> Iterator[None]:
     """
-    Bir yükleme hakkı ayırır; hak yoksa TooManyRequestsError. Blok hata verirse (yükleme kabul
-    edilmezse) hak geri bırakılır; CostlyInputError'da bırakılmaz.
+    Bir yükleme hakkı ayırır; hak ya da reddedilen yükleme payı bitmişse TooManyRequestsError. Blok hata verirse
+    (yükleme kabul edilmezse) hak geri bırakılır; CostlyInputError'da bırakılmaz. Girdisi reddedilen yükleme
+    (InvalidInputError, FileTooLargeError) ayrıca reddedilen yükleme sayacına yazılır.
     """
     if not settings.LIMITS_ENABLED:
         yield
         return
-    stamp: float = _consume(UPLOAD, session_id, client_ip)
+    stamp: float = _consume(UPLOAD, session_id, client_ip, also_check=REJECTED_UPLOAD)
     try:
         yield
-    except CostlyInputError:
-        raise  # kontrolü sunucuya pahalıya mal olan dosya hakkı harcar
+    except (InvalidInputError, FileTooLargeError) as error:
+        _record_rejection(session_id, client_ip)
+        if not isinstance(error, CostlyInputError):  # kontrolü pahalıya mal olan dosya hakkı harcar
+            _release(UPLOAD, session_id, client_ip, stamp)
+        raise
     except BaseException:
         _release(UPLOAD, session_id, client_ip, stamp)
         raise
@@ -98,7 +108,11 @@ def _now() -> float:
 
 
 def _limit_of(action: str) -> int:
-    return settings.LIMIT_UPLOADS if action == UPLOAD else settings.LIMIT_QUESTIONS
+    return {
+        UPLOAD: settings.LIMIT_UPLOADS,
+        QUESTION: settings.LIMIT_QUESTIONS,
+        REJECTED_UPLOAD: settings.LIMIT_REJECTED_UPLOADS,
+    }[action]
 
 
 def _keys(action: str, session_id: str, client_ip: str) -> list[tuple[str, str]]:
@@ -115,28 +129,42 @@ def _active(key: tuple[str, str], now: float) -> deque[float]:
     return window
 
 
-def _consume(action: str, session_id: str, client_ip: str) -> float:
+def _consume(action: str, session_id: str, client_ip: str, also_check: str | None = None) -> float:
     """
     Oturum ve IP sayacında yer varsa ikisine de bir kayıt ekler ve zamanını döndürür; biri doluysa
-    hiçbirine eklemeden TooManyRequestsError fırlatır.
+    hiçbirine eklemeden TooManyRequestsError fırlatır. also_check verilirse o sayacın da dolu olmaması gerekir
+    (ona kayıt eklenmez).
     """
     keys: list[tuple[str, str]] = _keys(action, session_id, client_ip)
     with _lock:
         now: float = _now()
-        limit: int = _limit_of(action)
-        waits: list[float] = [
-            (window[0] if window else now) + settings.LIMIT_WINDOW_SECONDS - now
-            for window in (_active(key, now) for key in keys)
-            if len(window) >= limit
-        ]
-        if waits:
-            hours: int = max(1, math.ceil(max(waits) / 3600))
-            if action == UPLOAD:
-                raise TooManyRequestsError("limit_uploads", limit=limit, hours=hours)
-            raise TooManyRequestsError("limit_questions", limit=limit, hours=hours)
+        if also_check:
+            _ensure_room(also_check, _keys(also_check, session_id, client_ip), now)
+        _ensure_room(action, keys, now)
         for key in keys:
             _events.setdefault(key, deque()).append(now)
         return now
+
+
+def _ensure_room(action: str, keys: list[tuple[str, str]], now: float) -> None:
+    """Anahtarlardan biri sınıra ulaştıysa işlemin mesajıyla TooManyRequestsError fırlatır. Kilit altında çağrılır."""
+    limit: int = _limit_of(action)
+    waits: list[float] = [
+        (window[0] if window else now) + settings.LIMIT_WINDOW_SECONDS - now
+        for window in (_active(key, now) for key in keys)
+        if len(window) >= limit
+    ]
+    if waits:
+        hours: int = max(1, math.ceil(max(waits) / 3600))
+        raise TooManyRequestsError(LIMIT_MESSAGE_KEYS[action], limit=limit, hours=hours)
+
+
+def _record_rejection(session_id: str, client_ip: str) -> None:
+    """Reddedilen yüklemeyi oturum ve IP sayacına sınıra bakmadan yazar."""
+    with _lock:
+        now: float = _now()
+        for key in _keys(REJECTED_UPLOAD, session_id, client_ip):
+            _events.setdefault(key, deque()).append(now)
 
 
 def _release(action: str, session_id: str, client_ip: str, stamp: float) -> None:
