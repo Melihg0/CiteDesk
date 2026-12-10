@@ -220,11 +220,11 @@ class Settings:
     WEB_PAGES_TO_USE: int = 3                       # modele giden sayfa sayısı (arama sırasına göre okunabilen ilk sayfalar)
     WEB_PAGE_FETCH_TIMEOUT_SECONDS: int = 8         # bir sayfanın getirme süresi (sayfalar paralel açılır)
     WEB_PAGES_WAIT_SECONDS: int = 10                # sayfaların açılmasını beklemenin üst sınırı; takılan sayfa bırakılır
-    WEB_EXCERPT_CHARS: dict[str, int] = {"gemini": 1200, "groq": 1200}   # sayfa başına modele giden parça (sağlayıcıya göre)
+    WEB_EXCERPT_CHARS: dict[str, int] = {"gemini": 3500, "groq": 1200}   # sayfa başına modele giden parça (sağlayıcıya göre)
     WEB_EXCERPT_ENOUGH_CHARS: int = 600             # parça seçiminde puanı eşit pencerelerden daha uzunu tercih edilir; bu uzunluktan sonrası eşit sayılır
     WEB_EXCERPT_MIN_WORD_CHARS: int = 4             # soru kelimelerinde en kısa kelime (örtüşme puanı için)
     WEB_QUOTE_MAX_COUNT: int = 2                    # kullanıcıya gösterilen en fazla doğrulanmış web alıntısı
-    WEB_DOC_CHUNKS: dict[str, int] = {"gemini": 3, "groq": 3}   # web araması varken cevaba giren belge chunk'ı (sağlayıcıya göre)
+    WEB_DOC_CHUNKS: dict[str, int] = {"gemini": 4, "groq": 3}   # web araması varken cevaba giren belge chunk'ı (sağlayıcıya göre)
     # Web araması varken de belgelerin metninin tamamı (RAG_CHAT_FULL_TEXT_MAX_TOKENS'a sığıyorsa) gitsin mi; kapalıysa WEB_DOC_CHUNKS
     WEB_DOC_FULL_TEXT: dict[str, bool] = {"gemini": False, "groq": False}
     # Database and file paths
