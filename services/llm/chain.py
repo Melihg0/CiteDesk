@@ -4,6 +4,7 @@ sınırlarını yerelde sayar. Soğuma ve dakikalık sayaç süreç belleğinde,
 """
 import logging
 import threading
+from collections.abc import Callable
 
 from pydantic import BaseModel, ValidationError
 
@@ -24,22 +25,33 @@ _cooling_until: dict[str, float] = {}                # model ya da sağlayıcı 
 _overload_streak: dict[str, int] = {}                # model -> arada cevap vermeden art arda yoğunluk hatası
 _minute_log: dict[str, list[tuple[float, int]]] = {}  # model -> son dakikadaki istekler: (an, giriş tokenı)
 
+# İstek: hazır mesajlar ya da sağlayıcı adını ("gemini" / "groq") alıp o sağlayıcıya gidecek mesajları kuran fonksiyon
+Prompt = list[dict] | Callable[[str], list[dict]]
+
+
+def provider_of(model: str) -> str:
+    """Modelin sağlayıcısını ("gemini" / "groq") döndürür."""
+    return settings.LLM_MODELS[model]["provider"]
+
 
 def call_llm(
     chain_name: str,
-    messages: list[dict],
+    prompt: Prompt,
     response_model: type[BaseModel],
     max_completion_tokens: int,
     temperature: float,
     timeout_seconds: int = settings.LLM_TIMEOUT_SECONDS,
+    thinking_allowance_tokens: int = settings.LLM_GEMINI_THINKING_ALLOWANCE_TOKENS,
 ) -> tuple[BaseModel, str]:
     """
-    Mesajları zincirdeki modellere sırayla gönderir; response_model ile doğrulanan ilk cevabı ve cevabı
-    veren modelin adını döndürür. Aynı model aynı istekte tekrar denenmez. Soğumadaki modeller atlanır;
-    denenecek başka model yoksa soğumalar yok sayılıp bir tur daha bakılır (sayacı dolan model yine
-    atlanır). Kalan süre bir denemeye yetmiyorsa ya da hiçbir model cevap vermezse LLMChainUnavailableError.
+    İsteği zincirdeki modellere sırayla gönderir; response_model ile doğrulanan ilk cevabı ve cevabı
+    veren modelin adını döndürür. prompt bir fonksiyonsa istek her sağlayıcı için ayrı kurulur (bir kez, ilk
+    gerektiğinde) ve giriş tokenı sağlayıcının kendi isteğinden sayılır. Aynı model aynı istekte tekrar denenmez.
+    Soğumadaki modeller atlanır; denenecek başka model yoksa soğumalar yok sayılıp bir tur daha bakılır (sayacı
+    dolan model yine atlanır). Kalan süre bir denemeye yetmiyorsa ya da hiçbir model cevap vermezse
+    LLMChainUnavailableError. thinking_allowance_tokens Gemini'de cevap sınırına eklenen düşünme payıdır.
     """
-    input_tokens: int = count_prompt_tokens(messages)
+    built: dict[str, tuple[list[dict], int]] = {}   # sağlayıcı -> (mesajlar, giriş tokenı)
     attempted: bool = False
     for ignore_cooldowns in (False, True):
         for model, thinking in settings.LLM_CHAINS[chain_name]:
@@ -50,6 +62,7 @@ def call_llm(
                 raise LLMChainUnavailableError(
                     f"{chain_name}: süre bütçesi yetmiyor ({remaining:.0f} sn kaldı, {timeout_seconds} sn gerekli)."
                 )
+            messages, input_tokens = _build_prompt(prompt, provider_of(model), built)
             if not _reserve_request(model, input_tokens):
                 continue
             attempted = True
@@ -57,7 +70,7 @@ def call_llm(
             try:
                 result: BaseModel = _try_model(
                     chain_name, model, thinking, messages, response_model, max_completion_tokens,
-                    temperature, timeout_seconds,
+                    temperature, timeout_seconds, thinking_allowance_tokens,
                 )
             except ModelCallError as error:
                 _record_failure(model, error.reason)
@@ -69,6 +82,14 @@ def call_llm(
     raise LLMChainUnavailableError(f"{chain_name}: zincirdeki hiçbir model cevap veremedi.")
 
 
+def _build_prompt(prompt: Prompt, provider: str, built: dict[str, tuple[list[dict], int]]) -> tuple[list[dict], int]:
+    """Sağlayıcının mesajlarını ve giriş tokenını döndürür; ilk istenişte kurup built içinde saklar."""
+    if provider not in built:
+        messages: list[dict] = prompt(provider) if callable(prompt) else prompt
+        built[provider] = (messages, count_prompt_tokens(messages))
+    return built[provider]
+
+
 def _try_model(
     chain_name: str,
     model: str,
@@ -78,11 +99,13 @@ def _try_model(
     max_completion_tokens: int,
     temperature: float,
     timeout_seconds: int,
+    thinking_allowance_tokens: int,
 ) -> BaseModel:
     """Tek modele istek gönderir ve cevabı doğrular; kullanılamayan cevap ModelCallError(BAD_OUTPUT) olur."""
     started: float = deadline.now()
     reply = request_model(
-        model, messages, response_model, max_completion_tokens, temperature, thinking, timeout_seconds
+        model, messages, response_model, max_completion_tokens, temperature, thinking, timeout_seconds,
+        thinking_allowance_tokens,
     )
     _record_reply(model)
     thinking_tokens: int | str = "-" if reply.thinking_tokens is None else reply.thinking_tokens
@@ -102,10 +125,9 @@ def _try_model(
 
 def _is_cooling(model: str) -> bool:
     """Model ya da sağlayıcısı şu an atlanıyor mu."""
-    provider: str = settings.LLM_MODELS[model]["provider"]
     with _lock:
         now: float = deadline.now()
-        return any(_cooling_until.get(key, 0.0) > now for key in (model, provider))
+        return any(_cooling_until.get(key, 0.0) > now for key in (model, provider_of(model)))
 
 
 def _reserve_request(model: str, input_tokens: int) -> bool:
@@ -155,7 +177,7 @@ def _record_failure(model: str, reason: FailureReason) -> None:
             if _overload_streak[model] >= settings.LLM_OVERLOAD_STREAK_LIMIT:
                 seconds = settings.LLM_LONG_COOLDOWN_SECONDS
         elif reason == FailureReason.UNREACHABLE:
-            key = settings.LLM_MODELS[model]["provider"]
+            key = provider_of(model)
         elif reason == FailureReason.DAILY_LIMIT:
             seconds = settings.LLM_LONG_COOLDOWN_SECONDS
         elif reason != FailureReason.MINUTE_LIMIT:

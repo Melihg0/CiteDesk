@@ -3,6 +3,7 @@ Sohbet isteğinin akışı: kontroller, soru çözümleme, chunk'ları bulma, ce
 alıntı doğrulama ve kayıt.
 """
 import contextvars
+import functools
 import logging
 import uuid
 from concurrent.futures import Future, ThreadPoolExecutor
@@ -32,7 +33,7 @@ from services.chat.quote_check import (
     get_web_notice,
 )
 from services.chat.simplify import find_simplifiable, simplify_answer
-from services.llm.chain import call_llm
+from services.llm.chain import call_llm, provider_of
 from services.vector.retrieval import retrieve_relevant_chunks
 from services.web_search.research import WebResearch, research_web
 
@@ -254,25 +255,32 @@ def generate_answer(
 ) -> GeneratedAnswer:
     """
     Chunk'ları, soruyu ve hafızayı (son mesajlar ve eski konuşmanın özeti) cevap zincirine gönderir
-    (cevap language dilinde). web verilirse sayfa parçaları chunk'ların arkasına [WEB] işaretiyle eklenir ve cevap
-    ayrıca web_evidence ve web_answer alanlarını taşır. Belge alıntıları modele giden belge chunk'larında, web alıntıları
-    modele giden sayfa parçalarının tam metninde doğrulanır.
+    (cevap language dilinde). İstek her sağlayıcı için kendi bütçesiyle ayrı kurulur. web verilirse sayfa parçaları
+    chunk'ların arkasına [WEB] işaretiyle eklenir ve cevap ayrıca web_evidence ve web_answer alanlarını taşır. Belge
+    alıntıları cevabı yazan modele giden belge chunk'larında, web alıntıları o modele giden sayfa parçalarının tam
+    metninde doğrulanır.
     """
     web_chunks: list[dict] = web.chunks if web is not None else []
-    messages, sent_chunks = fit_chat_prompt(
-        get_chat_system_prompt(language, with_web=web is not None),
-        chunks + web_chunks,
-        documents + (web.documents if web is not None else []),
-        question, history,
-        format_conversation_summary(summary),
-    )
+    all_documents: list[dict] = documents + (web.documents if web is not None else [])
+    system_prompt: str = get_chat_system_prompt(language, with_web=web is not None)
+    summary_block: str = format_conversation_summary(summary)
+
+    @functools.cache
+    def build(provider: str) -> tuple[list[dict], list[dict]]:
+        """Sağlayıcının isteğini ve ona giden chunk'ları bir kez kurar."""
+        return fit_chat_prompt(
+            system_prompt, chunks, all_documents, question, history, summary_block,
+            provider=provider, extra_chunks=web_chunks,
+        )
+
     model_answer, model = call_llm(
         "answer",
-        messages,
+        lambda provider: build(provider)[0],
         WebModelAnswer if web is not None else ModelAnswer,
         max_completion_tokens=settings.RAG_CHAT_MAX_COMPLETION_TOKENS,
         temperature=settings.RAG_CHAT_TEMPERATURE,
     )
+    sent_chunks: list[dict] = build(provider_of(model))[1]   # alıntılar yalnızca cevabı yazan modele gidenlerde aranır
     web_ids: set[str] = {chunk["doc_id"] for chunk in web_chunks}
     verified: list[dict] = check_quotes(
         model_answer.evidence, [chunk for chunk in sent_chunks if chunk["doc_id"] not in web_ids], documents

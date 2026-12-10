@@ -30,13 +30,20 @@ def fit_chat_prompt(
     question: str,
     history: list[dict],
     summary_block: str = "",
+    *,
+    provider: str,
+    extra_chunks: list[dict] | None = None,
 ) -> tuple[list[dict], list[dict]]:
     """
-    Sohbet isteğini RAG_CHAT_MAX_INPUT_TOKENS bütçesine sığdırarak kurar. Aşılırsa sırayla: hafızadaki
+    Sohbet isteğini provider'ın ("gemini" / "groq") bütçesine sığdırarak kurar. Önce belge chunk'ları
+    sağlayıcının chunk sınırına (RAG_CHAT_MAX_CHUNKS) indirilir; extra_chunks (web parçaları) bu sınıra sayılmaz
+    ve belge chunk'larının arkasına eklenir. Giriş bütçesi (RAG_CHAT_MAX_INPUT_TOKENS) aşılırsa sırayla: hafızadaki
     mesajlar en eskiden atılır (son CHAT_MEMORY_MIN_MESSAGES kalır), kalanlar kısaltılır, eski konuşma
     özeti (summary_block) atılır, en son en düşük sıradaki chunk atılır. Mesajları ve modele giden
     chunk'ları döndürür; alıntılar yalnızca bu chunk'larda doğrulanmalıdır.
     """
+    chunks = chunks[:settings.RAG_CHAT_MAX_CHUNKS[provider]] + (extra_chunks or [])
+    budget: int = settings.RAG_CHAT_MAX_INPUT_TOKENS[provider]
     message_chars: int = settings.CHAT_MEMORY_MESSAGE_MAX_CHARS
     original_size: tuple[int, int] = (len(history), len(chunks))
     trimmed: bool = False
@@ -48,7 +55,7 @@ def fit_chat_prompt(
             system_prompt, format_retrieved_chunks(chunks, documents), question, memory
         )
         tokens: int = count_prompt_tokens(messages)
-        if tokens <= settings.RAG_CHAT_MAX_INPUT_TOKENS:
+        if tokens <= budget:
             break
         trimmed = True
         if len(history) > settings.CHAT_MEMORY_MIN_MESSAGES:
@@ -60,12 +67,12 @@ def fit_chat_prompt(
         elif len(chunks) > 1:
             chunks = chunks[:-1]
         else:
-            logger.warning(f"Sohbet isteği kısaltılamıyor: yaklaşık {tokens} giriş tokenı")
+            logger.warning(f"Sohbet isteği kısaltılamıyor ({provider}): yaklaşık {tokens} giriş tokenı")
             break
 
     if trimmed:
         logger.info(
-            f"Sohbet isteği bütçeye göre kısaltıldı: hafıza {original_size[0]} -> {len(history)} mesaj "
+            f"Sohbet isteği bütçeye göre kısaltıldı ({provider}): hafıza {original_size[0]} -> {len(history)} mesaj "
             f"(en fazla {message_chars} karakter), chunk {original_size[1]} -> {len(chunks)}, yaklaşık {tokens} token"
         )
     return messages, chunks

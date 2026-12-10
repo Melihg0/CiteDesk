@@ -43,16 +43,20 @@ def request_model(
     temperature: float,
     thinking: str,
     timeout_seconds: int,
+    thinking_allowance_tokens: int,
 ) -> ModelReply:
     """
-    Mesajları verilen modele, response_model'in JSON şemasıyla gönderir ve ham cevabı döndürür.
-    İstek başarısız olursa ModelCallError fırlatır.
+    Mesajları verilen modele, response_model'in JSON şemasıyla gönderir ve ham cevabı döndürür. Gemini'de cevap
+    sınırına thinking_allowance_tokens eklenir (düşünme tokenları sınırdan düşer). İstek başarısız olursa
+    ModelCallError fırlatır.
     """
     if settings.LLM_MODELS[model]["provider"] == "groq":
         return _request_groq(
             model, messages, response_model, max_completion_tokens, temperature, thinking, timeout_seconds
         )
-    return _request_gemini(model, messages, response_model, max_completion_tokens, thinking, timeout_seconds)
+    return _request_gemini(
+        model, messages, response_model, max_completion_tokens, thinking, timeout_seconds, thinking_allowance_tokens
+    )
 
 
 def _request_groq(
@@ -162,6 +166,7 @@ def _request_gemini(
     max_completion_tokens: int,
     thinking: str,
     timeout_seconds: int,
+    thinking_allowance_tokens: int,
 ) -> ModelReply:
     """
     Gemini'ye JSON şemasıyla tek istek gönderir. Sıcaklık gönderilmez: Google, Gemini 3.x modellerinde
@@ -173,7 +178,7 @@ def _request_gemini(
             contents="\n\n".join(m["content"] for m in messages if m["role"] != "system"),
             config=types.GenerateContentConfig(
                 system_instruction="\n\n".join(m["content"] for m in messages if m["role"] == "system") or None,
-                max_output_tokens=max_completion_tokens + settings.LLM_GEMINI_THINKING_ALLOWANCE_TOKENS,
+                max_output_tokens=max_completion_tokens + thinking_allowance_tokens,
                 response_mime_type="application/json",
                 response_json_schema=response_model.model_json_schema(),
                 thinking_config=types.ThinkingConfig(thinking_level=thinking),

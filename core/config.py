@@ -234,11 +234,14 @@ class Settings:
     LOG_ERROR_MAX_CHARS: int = 300               # Dış servis hata ayrıntısı (cevap metni içerebilir)
     LOG_URL_MAX_CHARS: int = 200                 # Kullanıcının verdiği web adresi
 
-    # İstek bütçeleri: her istek hangi modele giderse gitsin Groq'un dakikada 8.000 token sınırına sığacak
-    # boyutta kurulur (giriş + cevap payı en fazla 7.000). Sıcaklık yalnızca Groq modellerine gönderilir
-    # Genel sohbet
+    # İstek bütçeleri: Groq'a giden her istek dakikada 8.000 token sınırına sığacak boyutta kurulur (giriş + cevap
+    # payı en fazla 7.000). Sağlayıcıya göre ayrı kurulan isteklerde ("gemini" / "groq") Gemini bütçesi daha büyük
+    # olabilir. Sıcaklık yalnızca Groq modellerine gönderilir
+    # Genel sohbet: belge chunk'ları önce sağlayıcının chunk sınırına indirilir, sonra giriş bütçesine sığdırılır.
+    # Arama TOP_K_CHUNKS chunk getirir; Gemini sınırı büyütülürse arama da büyütülmeli
     RAG_CHAT_TEMPERATURE: float = 0.3           # Alıntı doğruluğu için düşük
-    RAG_CHAT_MAX_INPUT_TOKENS: int = 5200
+    RAG_CHAT_MAX_INPUT_TOKENS: dict[str, int] = {"gemini": 5200, "groq": 5200}
+    RAG_CHAT_MAX_CHUNKS: dict[str, int] = {"gemini": 4, "groq": 4}
     RAG_CHAT_MAX_COMPLETION_TOKENS: int = 1800  # Cevap üst sınırı (düşünme dahil)
 
     # "Daha basit anlat" (services/chat/simplify.py): önceki cevap ve kanıt chunk'ları
