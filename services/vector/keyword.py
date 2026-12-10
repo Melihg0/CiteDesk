@@ -20,7 +20,7 @@ the a an and or of to in on for with is are was were be been being what which ho
 this that these those it its document according about from by as at into than then there their please tell me
 """
 _TOKEN_PATTERN = re.compile(r"[^\W_]+")
-_APOSTROPHE_SUFFIX = re.compile(r"['’]\w*")  # Türkçe özel ad eki: "COCO'da", "Fransa'nın"
+_APOSTROPHE_SUFFIX = re.compile(r"(?<=\w)['’]\w*")  # Türkçe özel ad eki: "COCO'da", "Fransa'nın"; açılış tırnağı dokunulmaz
 
 
 def normalize_search_text(text: str) -> str:
