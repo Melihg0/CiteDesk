@@ -16,11 +16,6 @@ from core.errors import CostlyInputError, FileTooLargeError, InvalidInputError, 
 UPLOAD: str = "upload"
 QUESTION: str = "question"
 REJECTED_UPLOAD: str = "rejected_upload"  # dosyası ya da adresi reddedilen yükleme (hak geri verilse de sayılır)
-LIMIT_MESSAGE_KEYS: dict[str, str] = {
-    UPLOAD: "limit_uploads",
-    QUESTION: "limit_questions",
-    REJECTED_UPLOAD: "limit_rejected_uploads",
-}
 
 # (işlem, anahtar) -> penceredeki kullanım zamanları, eskiden yeniye
 _events: dict[tuple[str, str], deque[float]] = {}
@@ -169,7 +164,11 @@ def _ensure_room(action: str, keys: list[tuple[str, str]], now: float) -> None:
     ]
     if waits:
         hours: int = max(1, math.ceil(max(waits) / 3600))
-        raise TooManyRequestsError(LIMIT_MESSAGE_KEYS[action], limit=limit, hours=hours)
+        if action == UPLOAD:
+            raise TooManyRequestsError("limit_uploads", limit=limit, hours=hours)
+        if action == REJECTED_UPLOAD:
+            raise TooManyRequestsError("limit_rejected_uploads", limit=limit, hours=hours)
+        raise TooManyRequestsError("limit_questions", limit=limit, hours=hours)
 
 
 def _record_rejection(session_id: str, client_ip: str) -> None:

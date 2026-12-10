@@ -7,6 +7,7 @@ from fastapi.concurrency import run_in_threadpool
 
 from core.config import settings
 from core.deadline import now
+from core.errors import ForbiddenError
 from core.messages import normalize_language
 from models.schemas import SessionResponse
 from services.session.lifecycle import resolve_session
@@ -41,19 +42,22 @@ async def attach_session(request: Request, call_next: Callable[[Request], Awaita
     return response
 
 
-def is_cross_site_write(request: Request) -> bool:
+def ensure_same_site_write(request: Request) -> None:
     """
-    Veri değiştiren isteğin başka bir siteden tarayıcıyla gönderilip gönderilmediğini söyler. Tarayıcı Sec-Fetch-Site
+    Veri değiştiren istek başka bir siteden tarayıcıyla gönderildiyse ForbiddenError fırlatır. Tarayıcı Sec-Fetch-Site
     başlığını kendisi yazar (sayfa değiştiremez); başlık yoksa (eski tarayıcı) Origin'in adresi Host ile karşılaştırılır.
     İkisi de yoksa istek tarayıcı dışından gelir: başka bir sitenin ziyaretçi adına gönderdiği istek değildir.
     """
     if request.method not in WRITE_METHODS:
-        return False
+        return
     fetch_site: str | None = request.headers.get("sec-fetch-site")
-    if fetch_site is not None:
-        return fetch_site not in SAME_SITE_FETCHES
     origin: str | None = request.headers.get("origin")
-    return origin is not None and urlsplit(origin).netloc != request.headers.get("host")
+    if fetch_site is not None:
+        cross_site: bool = fetch_site not in SAME_SITE_FETCHES
+    else:
+        cross_site = origin is not None and urlsplit(origin).netloc != request.headers.get("host")
+    if cross_site:
+        raise ForbiddenError("cross_site_request")
 
 
 def get_session_id(request: Request) -> str:

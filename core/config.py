@@ -380,6 +380,8 @@ class Settings:
     ROUTER_TEMPERATURE: float = 0.0            # Aynı mesaja hep aynı sonucu versin
     ROUTER_MESSAGE_MAX_CHARS: int = 600        # Küçük modele giden her önceki mesajın en fazla karakter sayısı
     ROUTER_SHORT_MESSAGE_MAX_CHARS: int = 300  # İstek bütçesi aşılınca önceki mesajlar bu uzunluğa kısaltılır
+    ROUTER_LANGUAGE_MAX_CHARS: int = 30        # Modelin yazdığı dil adı cevap prompt'una girer; uzun ya da harf dışı ad boş sayılır
+    ROUTER_WEB_QUERY_MAX_CHARS: int = 200      # Modelin yazdığı web sorgusu arama sağlayıcısına bu uzunlukta gider
 
     # Belge ön özeti (küçük model, services/chat/document_summary.py)
     SUMMARY_MAX_INPUT_CHARS: int = 12000       # Özete giren seçki metninin en fazla karakteri

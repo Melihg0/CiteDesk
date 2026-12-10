@@ -1,16 +1,29 @@
 # DOSYA YOLU: models/schemas.py
-from typing import Literal, Optional
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from typing import Annotated, Literal, Optional
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, field_validator
+
+
+def _require_utf8(value: str) -> str:
+    """
+    Tek başına surrogate içeren metni (JSON'da "\\ud800") reddeder: veritabanına ve dış servislere kodlanamaz.
+    UnicodeEncodeError bir ValueError'dır; istek 422 alır.
+    """
+    value.encode("utf-8")
+    return value
+
+
+# İsteklerdeki kullanıcı metni: geçerli UTF-8'e kodlanabilmeli
+Utf8Str = Annotated[str, AfterValidator(_require_utf8)]
 
 
 class ChatRequest(BaseModel):
-    doc_ids: list[str] = Field(
+    doc_ids: list[Utf8Str] = Field(
         ...,
         min_length=1,
         description="Sohbete dahil edilen kaynaklarin (PDF, YouTube, Web) doc_id listesi."
     )
-    message: str
-    chat_id: Optional[str] = None  # Devam eden sohbetin kimliği; boşsa yeni sohbet açılır
+    message: Utf8Str
+    chat_id: Optional[Utf8Str] = None  # Devam eden sohbetin kimliği; boşsa yeni sohbet açılır
     mode: Literal["general", "legal"] = "general"
     use_web: bool = False  # Açıksa soru, gerekirse web aramasıyla da cevaplanır (soru metni arama sağlayıcısına gider)
     # Arayüz düğmesinin açık eylemi: "simplify" sohbetin son cevabını daha basit anlatır (arama yapılmaz)
@@ -252,7 +265,7 @@ class ChatHistoryResponse(BaseModel):
 
 
 class LegalAnalysisRequest(BaseModel):
-    doc_id: str
+    doc_id: Utf8Str
     # Analizin dili; boşsa arayüz dili. Arayüz dili sonradan değişse de analiz yeniden üretilmez
     language: Optional[Literal["tr", "en"]] = None
 
@@ -335,8 +348,8 @@ class DocumentStatusResponse(BaseModel):
 
 
 class YouTubeUploadRequest(BaseModel):
-    url: str
+    url: Utf8Str
 
 
 class WebUploadRequest(BaseModel):
-    url: str
+    url: Utf8Str

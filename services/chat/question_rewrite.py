@@ -1,4 +1,5 @@
 import logging
+import re
 
 from agents.prompts import format_message_lines, get_question_route_prompt
 from core.config import settings
@@ -8,6 +9,8 @@ from services.llm.budget import count_prompt_tokens
 from services.llm.chain import call_llm
 
 logger = logging.getLogger(__name__)
+
+LANGUAGE_NAME = re.compile(r"[A-Za-z][A-Za-z ()-]*")   # İngilizce dil adı: "Turkish", "Chinese (Simplified)"
 
 
 def route_question(
@@ -30,7 +33,7 @@ def route_question(
             max_completion_tokens=settings.ROUTER_MAX_COMPLETION_TOKENS,
             temperature=settings.ROUTER_TEMPERATURE,
         )
-        route: QuestionRoute = QuestionRoute(**{"web_query": "", **reply.model_dump()})
+        route: QuestionRoute = _clean_route(QuestionRoute(**{"web_query": "", **reply.model_dump()}))
         logger.info(
             f"Soru çözümleme: intent={route.intent}, language={route.language}, "
             f"web_query={route.web_query[:settings.LOG_QUESTION_MAX_CHARS]!r}, "
@@ -40,6 +43,18 @@ def route_question(
     except ExternalServiceError as error:
         logger.warning(f"Soru çözümleme başarısız, normal aramaya geçiliyor: {error!r}")
         return QuestionRoute(intent="new_question", search_query=message, language="", web_query="")
+
+
+def _clean_route(route: QuestionRoute) -> QuestionRoute:
+    """
+    Modelin yazdığı ve kullanıcı mesajından etkilenebilen alanları sınırlar: dil adı cevap prompt'una girer, kısa ve yalnızca
+    harfli değilse boş sayılır (cevap sorunun diliyle yazılır); web sorgusu tek satıra indirilip kısaltılır.
+    """
+    language: str = route.language.strip()
+    if len(language) > settings.ROUTER_LANGUAGE_MAX_CHARS or not LANGUAGE_NAME.fullmatch(language):
+        language = ""
+    web_query: str = " ".join(route.web_query.split())[:settings.ROUTER_WEB_QUERY_MAX_CHARS]
+    return route.model_copy(update={"language": language, "web_query": web_query})
 
 
 def _build_route_messages(

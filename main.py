@@ -1,3 +1,4 @@
+import json
 import logging
 import mimetypes
 import os
@@ -5,6 +6,8 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
+from fastapi.encoders import jsonable_encoder
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from starlette.datastructures import MutableHeaders
@@ -30,7 +33,7 @@ from routers.body_limit import UPLOAD_PATH, BodyTooLargeError, RequestBodyLimit
 from routers.chat_router import router as chat_router
 from routers.document_router import router as document_router
 from routers.legal_router import router as legal_router
-from routers.session_router import attach_session, get_client_ip, get_ui_language, is_cross_site_write
+from routers.session_router import attach_session, ensure_same_site_write, get_client_ip, get_ui_language
 from routers.session_router import router as session_router
 from services.chat.conversation_summary import shutdown_summaries
 from services.legal.analysis import fail_interrupted_analyses, shutdown_analyses
@@ -122,8 +125,7 @@ async def guard_api_writes(request: Request, call_next: Callable[[Request], Awai
     """
     if request.url.path.startswith("/api/"):
         try:
-            if is_cross_site_write(request):
-                raise ForbiddenError("cross_site_request")
+            ensure_same_site_write(request)
             if request.method == "POST" and request.url.path == UPLOAD_PATH:
                 ensure_upload_room(request.state.session_id, get_client_ip(request))
         except AppError as error:
@@ -152,6 +154,16 @@ def handle_app_error(request: Request, error: AppError) -> JSONResponse:
             "code": error.message_key,
         },
     )
+
+
+@app.exception_handler(RequestValidationError)
+def handle_validation_error(request: Request, error: RequestValidationError) -> Response:
+    """
+    FastAPI'nin 422 cevabıyla aynı gövde; hatalı girdi geri yazılırken ASCII kaçışlı yazılır. Tek surrogate içeren girdi
+    (şemada reddedilir) UTF-8'e kodlanamadığı için varsayılan cevap 500'e dönüyordu.
+    """
+    body: str = json.dumps({"detail": jsonable_encoder(error.errors())}, ensure_ascii=True)
+    return Response(content=body, status_code=422, media_type="application/json")
 
 
 @app.exception_handler(BodyTooLargeError)

@@ -1,5 +1,7 @@
 # Apı Keys
 .env
+.env.*
+!.env.example
 
 # Python ortamı ve önbellek
 venv/
@@ -13,6 +15,7 @@ uploads/
 db/*.db
 db/*.db-wal
 db/*.db-shm
+db/*.db-journal
 
 # Kişisel Dokümanlar
 .claude/
