@@ -79,6 +79,7 @@ def call_llm(
                 continue
             attempted = True
             started: float = deadline.now()
+            retrying: bool = model in first_tried
             first_tried.setdefault(model, started)
             completion_limit: int = (
                 max_completion_tokens[provider] if isinstance(max_completion_tokens, dict) else max_completion_tokens
@@ -89,7 +90,7 @@ def call_llm(
                     temperature, timeout_seconds, thinking_allowance_tokens,
                 )
             except ModelCallError as error:
-                _record_failure(model, error.reason)
+                _record_failure(model, error.reason, count_streak=not retrying)
                 last_failed, last_reason = model, error.reason
                 logger.warning(f"LLM [{model}] başarısız ({error.reason}, {deadline.now() - started:.1f} sn): {error}")
                 continue
@@ -207,13 +208,17 @@ def _record_reply(model: str) -> None:
         _cooling_until.pop(model, None)
 
 
-def _record_failure(model: str, reason: FailureReason) -> None:
-    """Başarısızlık nedenine göre modeli ya da sağlayıcısını bir süre atlanacak diye işaretler."""
+def _record_failure(model: str, reason: FailureReason, count_streak: bool = True) -> None:
+    """
+    Başarısızlık nedenine göre modeli ya da sağlayıcısını bir süre atlanacak diye işaretler. count_streak False ise
+    (aynı çağrıda modelin yeniden denemesi) yoğunluk hatası art arda hata dizisine eklenmez: bir çağrı tek hata sayılır.
+    """
     with _lock:
         key: str = model
         seconds: int = settings.LLM_COOLDOWN_SECONDS
         if reason == FailureReason.OVERLOADED:
-            _overload_streak[model] = _overload_streak.get(model, 0) + 1
+            if count_streak:
+                _overload_streak[model] = _overload_streak.get(model, 0) + 1
             if _overload_streak[model] >= settings.LLM_OVERLOAD_STREAK_LIMIT:
                 seconds = settings.LLM_OVERLOAD_COOLDOWN_SECONDS
         elif reason == FailureReason.UNREACHABLE:
