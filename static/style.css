@@ -278,6 +278,20 @@ svg.lucide { width: 18px; height: 18px; stroke-width: 1.9; flex-shrink: 0; }
 .chip svg.lucide { width: 14px; height: 14px; color: var(--accent); }
 .chip span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .chips-empty { font-size: 13px; color: var(--muted); }
+/* Genel / Hukuk modu */
+.mode-switch {
+  display: inline-flex; gap: 2px; margin-left: auto; padding: 3px; flex-shrink: 0;
+  border-radius: 10px; background: rgba(29, 33, 37, .05);
+}
+.mode-switch button {
+  display: inline-flex; align-items: center; gap: 5px;
+  border: none; background: none; border-radius: 7px; padding: 3px 10px;
+  font-size: 12.5px; font-weight: 600; color: var(--muted);
+}
+.mode-switch svg.lucide { width: 14px; height: 14px; }
+.mode-switch button[aria-pressed="true"] { background: var(--surface); color: var(--ink); box-shadow: var(--shadow-sm); }
+.mode-switch button[data-mode="legal"][aria-pressed="true"] svg.lucide { color: #5B4A8A; }
+.mode-switch + .lang-switch { margin-left: 4px; }
 .lang-switch {
   display: inline-flex; gap: 2px; margin-left: auto; padding: 3px; flex-shrink: 0;
   border-radius: 10px; background: rgba(29, 33, 37, .05);
@@ -567,3 +581,78 @@ textarea::placeholder { color: #A3A7AD; }
   .features { grid-template-columns: 1fr; }
 }
 .ev-yt-link.gone { display: none; }
+
+/* ---------- Hukuk modu ---------- */
+.legal-mode .doc.ineligible { opacity: .45; }
+.btn-primary { background: var(--accent); border-color: var(--accent); color: #fff; box-shadow: var(--shadow-sm); }
+.btn-primary:hover { background: var(--accent-2); border-color: var(--accent-2); }
+.btn-primary:disabled { opacity: .6; cursor: default; }
+.btn-primary svg.lucide { width: 16px; height: 16px; }
+.legal-start { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 10px; margin-top: 24px; }
+.legal-lang { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--ink-2); }
+.legal-lang select {
+  font: inherit; font-size: 13px; padding: 6px 8px; border-radius: 8px;
+  border: 1px solid var(--line-2); background: var(--surface); color: var(--ink);
+}
+.empty .legal-start-note { margin-top: 12px; font-size: 12.5px; }
+.empty .legal-pick { display: inline-flex; align-items: center; gap: 6px; margin-top: 22px; color: var(--ink-2); }
+.legal-pick svg.lucide { width: 16px; height: 16px; color: var(--accent); }
+.empty .legal-disclaimer-line { margin-top: 18px; font-size: 12px; }
+
+.bubble.legal { padding-top: 14px; }
+.legal-disclaimer {
+  display: flex; align-items: center; gap: 7px; margin-bottom: 12px; padding: 7px 12px;
+  border-radius: var(--radius-sm); background: #ECEAF6; color: #443C7A; font-size: 12.5px; font-weight: 600;
+}
+.legal-disclaimer svg.lucide { width: 15px; height: 15px; flex: none; }
+.legal-note { margin: 8px 0 0; font-size: 13px; color: var(--muted); }
+.risk-badge {
+  display: inline-flex; align-items: center; gap: 7px; padding: 5px 12px 5px 9px; border-radius: 999px;
+  font-size: 13px; font-weight: 500; margin-bottom: 4px;
+}
+.risk-badge svg.lucide { width: 16px; height: 16px; }
+.risk-badge.risk-low, .legal-item.sev-low .sev { background: var(--accent-soft); color: var(--accent-ink); }
+.risk-badge.risk-medium, .legal-item.sev-medium .sev { background: var(--amber-soft); color: var(--amber); }
+.risk-badge.risk-high, .legal-item.sev-high .sev { background: var(--red-soft); color: var(--red); }
+.legal-section { margin-top: 16px; }
+.legal-section h4 {
+  margin: 0 0 8px; font-size: 11.5px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--muted);
+}
+.legal-parties { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
+.legal-parties li {
+  display: inline-flex; gap: 6px; align-items: baseline; padding: 4px 10px; border-radius: 999px;
+  background: #FBFAF7; border: 1px solid var(--line); font-size: 13px;
+}
+.legal-parties li span { color: var(--muted); font-size: 12px; }
+.legal-item {
+  padding: 10px 14px 12px; border-radius: var(--radius-sm); margin-bottom: 8px;
+  background: #FBFAF7; border: 1px solid var(--line); border-left: 3px solid var(--line-2);
+}
+.legal-item.sev-high { border-left-color: var(--red); }
+.legal-item.sev-medium { border-left-color: var(--amber); }
+.legal-item.sev-low { border-left-color: var(--accent-2); }
+.legal-item.clause { border-left-color: var(--accent-2); }
+.legal-item-head { display: flex; align-items: baseline; flex-wrap: wrap; gap: 8px; font-size: 14.5px; }
+.legal-item-head small { color: var(--muted); font-size: 12.5px; }
+.legal-item .sev { font-size: 11.5px; font-weight: 600; padding: 1px 8px; border-radius: 999px; }
+.legal-item-text { margin: 4px 0 0; font-size: 14px; color: var(--ink-2); }
+.legal-quote {
+  display: block; width: 100%; text-align: left; margin-top: 8px; padding: 8px 10px;
+  border-radius: 8px; border: 1px solid var(--line); background: var(--surface);
+  transition: border-color .15s, box-shadow .15s;
+}
+button.legal-quote:hover { border-color: var(--line-2); box-shadow: var(--shadow); }
+button.legal-quote:hover .ev-page { background: var(--accent); border-color: var(--accent); color: #fff; }
+.legal-quote .ev-quote { font-size: 14px; }
+.legal-quote.expanded .ev-quote { -webkit-line-clamp: unset; }
+.legal-quote .ev-foot { display: flex; }
+.legal-quote.gone .ev-gone { display: inline-flex; }
+.legal-quote.gone .ev-page { display: none; }
+.legal-quote.unverified { border-style: dashed; }
+.legal-quote-label { display: block; font-size: 11.5px; font-weight: 600; color: var(--muted); margin-bottom: 2px; }
+.legal-unverified { display: inline-flex; align-items: center; gap: 4px; color: var(--amber); font-weight: 500; }
+.legal-unverified svg.lucide { width: 14px; height: 14px; }
+.legal-suggest { display: flex; gap: 7px; margin-top: 8px; font-size: 14px; color: var(--ink); }
+.legal-suggest svg.lucide { width: 15px; height: 15px; flex: none; margin-top: 3px; color: var(--amber); }
+.ev-unofficial { display: inline-flex; align-items: center; gap: 4px; color: var(--amber); font-weight: 500; }
+.ev-unofficial svg.lucide { width: 13px; height: 13px; }

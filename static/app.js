@@ -7,6 +7,9 @@ const MAX_FILE_MB = 20;        // backend MAX_UPLOAD_BYTES
 const POLL_MS = 3000;          // işlenen belge varken listenin yenilenme aralığı
 const SIDEBAR_KEY = "citedesk.sidebar";  // sol kenar tercihi (localStorage)
 const WEB_KEY = "citedesk.web";          // "Web'de de ara" tercihi (localStorage)
+const LEGAL_SOURCE_TYPES = ["pdf", "web"];  // backend LEGAL_SOURCE_TYPES
+const ANALYSIS_POLL_MS = 3000;              // hukuk analizi hazırlanırken durumun sorulma aralığı
+const LEVEL_KEYS = { low: "level_low", medium: "level_medium", high: "level_high" };  // risk ve bayrak önemi
 
 const SUGGESTIONS = [
   { icon: "book-open", key: "suggestion_overview" },
@@ -25,6 +28,9 @@ const state = {
   statusById: {},         // önceki durumlar: hazır / hata geçişini yakalamak için
   selected: new Set(),
   chatId: null,
+  mode: "general",        // "general" | "legal"; sohbetin modu sohbet boyunca sabit
+  analysisEntry: null,    // açık hukuk sohbetinin analiz balonu (durumu sorulurken güncellenir)
+  analysisTimer: null,
   sending: false,
   hasMessages: false,
   entries: [],            // ekrandaki asistan balonları: { kind, node, ... }; dil değişince yerinde yeniden çizilir
@@ -48,13 +54,14 @@ const els = {
   railUpload: $("railUpload"), railCount: $("railCount"), quota: $("quota"),
   ytForm: $("ytForm"), ytInput: $("ytInput"), ytButton: $("ytButton"), viewerIcon: $("viewerIcon"),
   webForm: $("webForm"), webInput: $("webInput"), webButton: $("webButton"), webToggle: $("webToggle"),
+  modeButtons: document.querySelectorAll("[data-mode]"),
 };
 
 // Bağlantıyla eklenen kaynak türleri: form, uç nokta ve toast metinleri
 const LINK_SOURCES = {
-  youtube: { endpoint: "/api/documents/upload-youtube", form: els.ytForm, input: els.ytInput, button: els.ytButton,
+  youtube: { type: "youtube", endpoint: "/api/documents/upload-youtube", form: els.ytForm, input: els.ytInput, button: els.ytButton,
              startedKey: "youtube_started", alreadyKey: "youtube_already" },
-  web: { endpoint: "/api/documents/upload-web", form: els.webForm, input: els.webInput, button: els.webButton,
+  web: { type: "web", endpoint: "/api/documents/upload-web", form: els.webForm, input: els.webInput, button: els.webButton,
          startedKey: "web_started", alreadyKey: "web_already" },
 };
 
@@ -229,7 +236,7 @@ async function loadDocuments({ notify = true } = {}) {
     const before = state.statusById[doc.doc_id];
     if (notify && before === "processing" && doc.status === "ready") {
       toast("success", t("doc_ready"), doc.title);
-      if (state.selected.size < MAX_DOCS) state.selected.add(doc.doc_id);
+      autoSelect(doc);
     }
     if (notify && before === "processing" && doc.status === "failed") {
       toast("error", t("doc_failed", { title: doc.title }), doc.error_message || "");
@@ -300,7 +307,8 @@ function renderDocuments() {
       ? t(video ? "doc_processing_video" : web ? "doc_processing_web" : "doc_processing")
       : [doc.page_count && plural("pages", doc.page_count), doc.chunk_count && plural("chunks", doc.chunk_count)]
         .filter(Boolean).join(" · ");
-    const li = el("li", `doc${selected ? " selected" : ""}${processing ? " processing" : ""}`);
+    const ineligible = isLegal() && !legalEligible(doc);
+    const li = el("li", `doc${selected ? " selected" : ""}${processing ? " processing" : ""}${ineligible ? " ineligible" : ""}`);
     li.innerHTML = `
       <span class="doc-check"><i data-lucide="${processing ? "loader-circle" : "check"}"></i></span>
       <div class="doc-meta">
@@ -327,6 +335,10 @@ function renderDocuments() {
 }
 
 function toggleDocument(docId) {
+  if (isLegal()) {
+    toggleLegalDocument(docId);
+    return;
+  }
   if (state.selected.has(docId)) {
     state.selected.delete(docId);
   } else {
@@ -353,16 +365,76 @@ function renderSelection() {
   els.chips.innerHTML = deletedChips + (docs.length
     ? docs.map((d) => `<span class="chip"><i data-lucide="${sourceIcon(d.source_type)}"></i><span>${escapeHtml(d.title)}</span></span>`).join("")
     : `<span class="chips-empty">${t(deleted ? "pick_to_continue" : "pick_to_ask")}</span>`);
-  els.input.placeholder = docs.length
-    ? (docs.length === 1 ? t("placeholder_one") : t("placeholder_many", { count: docs.length }))
-    : t("placeholder_none");
-  els.composerBox.classList.toggle("disabled", !docs.length);
+  if (isLegal()) {
+    els.input.placeholder = !docs.length ? t("legal_pick") : state.chatId ? t("legal_placeholder") : t("legal_placeholder_start");
+  } else {
+    els.input.placeholder = docs.length
+      ? (docs.length === 1 ? t("placeholder_one") : t("placeholder_many", { count: docs.length }))
+      : t("placeholder_none");
+  }
+  els.composerBox.classList.toggle("disabled", !canAsk());
   if (!state.hasMessages) renderEmptyState();
   updateSendButton();
 }
 
 function sourceIcon(sourceType) {
   return { youtube: "circle-play", web: "globe" }[sourceType] || "file-text";
+}
+
+// ---------- Hukuk modu: seçim kuralları ----------
+function isLegal() {
+  return state.mode === "legal";
+}
+
+function legalEligible(doc) {
+  return LEGAL_SOURCE_TYPES.includes(doc.source_type);
+}
+
+// Soru sorulabilir mi: belge seçili olmalı; hukuk modunda ayrıca analizle açılmış sohbet olmalı
+function canAsk() {
+  return state.selected.size > 0 && (!isLegal() || Boolean(state.chatId));
+}
+
+// Hazır olan yeni belgeyi seçer: genel modda sınıra kadar ekler; hukuk modunda yalnızca sohbet başlamadıysa ve tür uygunsa tek seçim
+function autoSelect(doc) {
+  if (!isLegal()) {
+    if (state.selected.size < MAX_DOCS) state.selected.add(doc.doc_id);
+  } else if (!state.chatId && legalEligible(doc)) {
+    state.selected = new Set([doc.doc_id]);
+  }
+}
+
+// Hukuk modunda tek belge seçilir; analiz başladıktan sonra belge değişmez
+function toggleLegalDocument(docId) {
+  const doc = findDocument(docId);
+  if (state.chatId) {
+    toast("info", t("legal_doc_fixed"));
+    return;
+  }
+  if (!doc || !legalEligible(doc)) {
+    toast("info", t("legal_source_only"));
+    return;
+  }
+  state.selected = state.selected.has(docId) ? new Set() : new Set([docId]);
+  renderDocuments();
+}
+
+// Modu değiştirir; sohbetin modu sabit olduğu için yeni sohbet açılır. Hukuk modunda seçimde uygun ilk belge kalır
+function setMode(mode) {
+  if (mode === state.mode || state.sending) return;
+  state.mode = mode;
+  if (isLegal()) {
+    const first = selectedDocuments().find(legalEligible);
+    state.selected = new Set(first ? [first.doc_id] : []);
+  }
+  renderModeSwitch();
+  renderDocuments();   // seçim ve uygun olmayan belgelerin görünümü
+  newChat();
+}
+
+function renderModeSwitch() {
+  els.modeButtons.forEach((button) => button.setAttribute("aria-pressed", String(button.dataset.mode === state.mode)));
+  els.app.classList.toggle("legal-mode", isLegal());
 }
 
 // ---------- Yükleme ----------
@@ -418,7 +490,7 @@ async function addLink(event, source) {
     source.input.value = "";
     if (result.already_added) {
       toast("info", t(source.alreadyKey), result.title);
-      if (result.status === "ready" && state.selected.size < MAX_DOCS) state.selected.add(result.doc_id);
+      if (result.status === "ready") autoSelect({ doc_id: result.doc_id, source_type: source.type });
     } else {
       state.statusById[result.doc_id] = "processing";
       toast("info", t(source.startedKey), result.title);
@@ -441,6 +513,10 @@ function setLinkBusy(source, busy) {
 
 // ---------- Sohbet ----------
 function renderEmptyState() {
+  if (isLegal()) {
+    renderLegalStart();
+    return;
+  }
   const hasSelection = state.selected.size > 0;
   const feature = (icon, name) => `<div class="feature"><i data-lucide="${icon}"></i>
     <b>${t(`feature_${name}_title`)}</b><span>${t(`feature_${name}_text`)}</span></div>`;
@@ -456,6 +532,196 @@ function renderEmptyState() {
   els.thread.querySelectorAll(".suggestion").forEach((b) =>
     b.addEventListener("click", () => sendMessage(t(b.dataset.key))));
   icons();
+}
+
+// ---------- Hukuk analizi ----------
+// Hukuk modunun boş ekranı: belge seçiliyse analiz dili ve "Analizi başlat"
+function renderLegalStart() {
+  const doc = selectedDocuments()[0];
+  const previous = els.thread.querySelector("#legalLanguage");   // liste yenilenince seçilen dil kalsın
+  const chosen = previous ? previous.value : uiLanguage;
+  const options = ["tr", "en"].map((code) =>
+    `<option value="${code}"${code === chosen ? " selected" : ""}>${t(code === "tr" ? "language_name_tr" : "language_name_en")}</option>`).join("");
+  els.thread.innerHTML = `
+    <div class="empty legal-empty">
+      <div class="empty-mark"><i data-lucide="scale"></i></div>
+      <h1>${t("legal_empty_title")}</h1>
+      <p>${t("legal_empty_text")}</p>
+      ${doc ? `<div class="legal-start">
+        <span class="chip"><i data-lucide="${sourceIcon(doc.source_type)}"></i><span>${escapeHtml(doc.title)}</span></span>
+        <label class="legal-lang">${t("legal_language")} <select id="legalLanguage">${options}</select></label>
+        <button class="btn btn-primary" id="legalStart" type="button"><i data-lucide="scan-search"></i>${t("legal_start")}</button>
+      </div>
+      <p class="legal-start-note">${t("legal_start_note")}</p>`
+      : `<p class="legal-pick"><i data-lucide="mouse-pointer-click"></i>${t("legal_pick")}</p>`}
+      <p class="legal-disclaimer-line">${t("legal_disclaimer")}</p>
+    </div>`;
+  const button = els.thread.querySelector("#legalStart");
+  if (button) button.addEventListener("click", () => startAnalysis(doc.doc_id, els.thread.querySelector("#legalLanguage").value));
+  icons();
+}
+
+// Analizi başlatır: sunucu hukuk sohbetini açar ve analizi arka plana verir; balon hazır olana kadar durumu sorar
+async function startAnalysis(docId, language) {
+  if (state.sending) return;
+  state.sending = true;
+  const button = els.thread.querySelector("#legalStart");
+  if (button) button.disabled = true;
+  try {
+    const result = await api("/api/legal/analyses", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ doc_id: docId, language }),
+    });
+    state.chatId = result.chat_id;
+    state.chatDocIds = [docId];
+    startThread();
+    showAnalysis({ ...result, language, partial: false, error_message: null, analysis: null });
+    loadChats();
+  } catch (error) {
+    toast("error", t("legal_start_failed"), error.message);
+    if (button) button.disabled = false;
+    if (error.status === 404 || error.status === 409) loadDocuments();
+  } finally {
+    state.sending = false;
+    loadSession();
+    renderSelection();
+    els.input.focus();
+  }
+}
+
+function showAnalysis(view) {
+  const entry = { kind: "analysis", view };
+  state.analysisEntry = entry;
+  appendAssistant(entry);
+  icons();
+  if (view.status === "processing") pollAnalysis(entry);
+}
+
+function stopAnalysisPolling() {
+  clearTimeout(state.analysisTimer);
+  state.analysisTimer = null;
+  state.analysisEntry = null;
+}
+
+// Analiz bitene kadar belli aralıklarla sorar; sohbet değişirse durur
+function pollAnalysis(entry) {
+  clearTimeout(state.analysisTimer);
+  state.analysisTimer = setTimeout(async () => {
+    if (state.analysisEntry !== entry) return;
+    try {
+      entry.view = await api(`/api/legal/analyses/${encodeURIComponent(entry.view.chat_id)}`);
+    } catch (error) {
+      if (state.analysisEntry !== entry) return;
+      if (error.status !== 404) {   // geçici hata: tekrar sorulur
+        pollAnalysis(entry);
+        return;
+      }
+      entry.view = { ...entry.view, status: "failed", error_message: error.message };
+    }
+    if (state.analysisEntry !== entry) return;
+    renderEntry(entry);
+    icons();
+    if (entry.view.status === "processing") pollAnalysis(entry);
+    else if (entry.view.status === "ready") toast("success", t("legal_ready"));
+  }, ANALYSIS_POLL_MS);
+}
+
+// Dil değişince sunucunun yazdığı hata metni yeniden okunur (analizin kendisi yazıldığı dilde kalır)
+async function refreshAnalysis() {
+  const entry = state.analysisEntry;
+  if (!entry || entry.view.status !== "failed") return;
+  try {
+    const view = await api(`/api/legal/analyses/${encodeURIComponent(entry.view.chat_id)}`);
+    if (state.analysisEntry !== entry) return;
+    entry.view = view;
+    renderEntry(entry);
+    icons();
+  } catch {
+    // eski metin kalır
+  }
+}
+
+function buildAnalysis(view) {
+  const bubble = el("div", "bubble legal");
+  bubble.appendChild(el("div", "legal-disclaimer", `<i data-lucide="scale"></i>${t("legal_disclaimer")}`));
+  if (view.status === "processing") {
+    bubble.appendChild(el("div", "thinking", `<span class="dots"><i></i><i></i><i></i></span>
+      <span class="thinking-text">${t("legal_processing")}</span>`));
+    bubble.appendChild(el("p", "legal-note", t("legal_processing_note")));
+    return bubble;
+  }
+  if (view.status === "failed" || !view.analysis) {
+    bubble.appendChild(el("div", "label error", `<i data-lucide="circle-alert"></i>${t("legal_failed")}`));
+    if (view.error_message) bubble.appendChild(el("div", "prose", `<p>${escapeHtml(view.error_message)}</p>`));
+    return bubble;
+  }
+
+  const analysis = view.analysis;
+  const doc = findDocument(view.doc_id);
+  const source = { doc_id: view.doc_id, source_title: doc ? doc.title : "", source_type: doc ? doc.source_type : "pdf" };
+  bubble.appendChild(el("div", `risk-badge risk-${analysis.risk_level}`,
+    `<i data-lucide="shield-alert"></i>${t("legal_risk")}: <b>${t(LEVEL_KEYS[analysis.risk_level])}</b>`));
+  if (view.partial) {
+    bubble.appendChild(el("div", "web-note", `<i data-lucide="triangle-alert"></i><span>${t("legal_partial")}</span>`));
+  }
+
+  const parties = analysis.parties.map((party) =>
+    `<li><b>${escapeHtml(party.name)}</b><span>${escapeHtml(party.role)}</span></li>`).join("");
+  bubble.appendChild(el("div", "legal-section", `<h4>${t("legal_parties")}</h4><ul class="legal-parties">${parties}</ul>`));
+  const summary = el("div", "legal-section", `<h4>${t("legal_summary")}</h4>`);
+  summary.appendChild(el("div", "prose", renderMarkdown(analysis.summary)));
+  bubble.appendChild(summary);
+
+  const groups = [
+    ["legal_red_flags", "flag", analysis.red_flags],
+    ["legal_key_clauses", "clause", analysis.key_clauses],
+    ["legal_negotiable", "term", analysis.negotiable_terms],
+  ];
+  for (const [headKey, kind, items] of groups) {
+    if (!items.length) continue;
+    const section = el("div", "legal-section", `<h4>${t(headKey)}</h4>`);
+    items.forEach((item) => section.appendChild(buildLegalItem(item, kind, source)));
+    bubble.appendChild(section);
+  }
+  return bubble;
+}
+
+// Analiz maddesi: başlık, açıklama ve belgedeki alıntı. Doğrulanan alıntı belgede o yeri açar (kanıt kartları gibi)
+function buildLegalItem(item, kind, source) {
+  const card = el("div", `legal-item ${kind}${kind === "flag" ? ` sev-${item.severity}` : ""}`);
+  if (kind === "flag") {
+    card.appendChild(el("div", "legal-item-head", `<span class="sev">${t(LEVEL_KEYS[item.severity])}</span>
+      <b>${escapeHtml(item.title)}</b><small>${escapeHtml(t("legal_against", { party: item.against_party }))}</small>`));
+  } else if (kind === "clause") {
+    card.appendChild(el("div", "legal-item-head", `<b>${escapeHtml(item.title)}</b>`));
+  }
+  if (item.explanation) card.appendChild(el("p", "legal-item-text", escapeHtml(item.explanation)));
+
+  const evidence = { ...source, location: item.location, quote: item.quote, match_text: item.match_text };
+  const quote = el(item.verified ? "button" : "div", `legal-quote${item.verified ? "" : " unverified"}`);
+  quote.innerHTML = `
+    ${kind === "term" ? `<span class="legal-quote-label">${t("legal_current")}</span>` : ""}
+    <span class="ev-quote">“${escapeHtml(item.quote)}”</span>
+    <span class="ev-foot">${item.verified
+      ? `<span class="ev-page"><i data-lucide="arrow-up-right"></i>${escapeHtml(locationLabel(evidence))}</span>
+         <span class="ev-gone"><i data-lucide="file-x"></i>${t("doc_gone")}</span>`
+      : `<span class="legal-unverified"><i data-lucide="circle-help"></i>${t("legal_unverified")}</span>`}</span>`;
+  if (item.verified) {
+    quote.type = "button";
+    quote.dataset.docId = source.doc_id;
+    quote.title = t(source.source_type === "web" ? "open_web_section" : "open_page");
+    quote.addEventListener("click", () => {
+      quote.classList.add("expanded");
+      openEvidence(evidence);
+    });
+  }
+  card.appendChild(quote);
+  if (kind === "term") {
+    card.appendChild(el("div", "legal-suggest",
+      `<i data-lucide="lightbulb"></i><span><b>${t("legal_suggestion")}:</b> ${escapeHtml(item.suggested_change)}</span>`));
+  }
+  return card;
 }
 
 function startThread() {
@@ -491,6 +757,7 @@ function renderEntry(entry) {
   let bubble;
   if (entry.kind === "pending") bubble = buildThinking(entry);
   else if (entry.kind === "error") bubble = buildError(entry.message);
+  else if (entry.kind === "analysis") bubble = buildAnalysis(entry.view);
   else bubble = buildAnswer(entry, entry === state.entries.findLast((e) => e.kind === "answer"));
   bubble.querySelectorAll(".ev-card").forEach((card, index) => { if (opened[index]) card.className = opened[index]; });
   old.replaceWith(bubble);
@@ -571,6 +838,7 @@ function buildWebSection(data) {
       <div class="ev-foot">
         <span class="ev-source"><i data-lucide="globe"></i><span>${escapeHtml(item.source_title)}</span></span>
         <span class="ev-page"><i data-lucide="arrow-up-right"></i>${escapeHtml(locationLabel(item))}</span>
+        ${item.unofficial ? `<span class="ev-unofficial"><i data-lucide="triangle-alert"></i>${t("unofficial_source")}</span>` : ""}
         <span class="ev-verified"><i data-lucide="check"></i>${t("verified")}</span>
       </div>`;
     if (url) card.addEventListener("click", () => window.open(url, "_blank", "noopener,noreferrer"));
@@ -701,6 +969,10 @@ async function sendMessage(rawText, action = null) {
     toast("info", t(state.chatId ? "pick_to_continue" : "pick_to_ask"));
     return;
   }
+  if (!canAsk()) {   // hukuk modu: önce analiz
+    toast("info", t("legal_placeholder_start"));
+    return;
+  }
   if (text.length > MAX_CHARS) {
     toast("error", t("message_too_long", { limit: MAX_CHARS }));
     return;
@@ -723,7 +995,7 @@ async function sendMessage(rawText, action = null) {
     const response = await api("/api/chat", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ doc_ids: docIds, message: text, chat_id: state.chatId, action, use_web: useWeb }),
+      body: JSON.stringify({ doc_ids: docIds, message: text, chat_id: state.chatId, action, use_web: useWeb, mode: state.mode }),
     });
     state.chatId = response.chat_id;
     state.chatDocIds = docIds;
@@ -753,6 +1025,7 @@ async function sendMessage(rawText, action = null) {
 }
 
 function newChat() {
+  stopAnalysisPolling();
   state.chatId = null;
   state.chatDocIds = [];
   state.lastQuotes = null;
@@ -783,6 +1056,7 @@ async function switchLanguage(language) {
   }
   icons();
   loadDocuments();   // belge hata mesajları
+  refreshAnalysis();
   await refreshNotFoundText();
 }
 
@@ -852,11 +1126,13 @@ function renderChats() {
   for (const chat of state.chats) {
     const li = el("li", `chat-item${chat.chat_id === state.chatId ? " active" : ""}`);
     const questions = Math.ceil(chat.message_count / 2);
-    li.title = chat.title;
+    const legal = chat.mode === "legal";
+    const title = chat.title || (legal ? legalChatTitle(chat) : t("chat_untitled"));
+    li.title = title;
     li.innerHTML = `
-      <i data-lucide="message-square"></i>
+      <i data-lucide="${legal ? "scale" : "message-square"}"></i>
       <div class="chat-meta">
-        <div class="chat-title">${escapeHtml(chat.title || t("chat_untitled"))}</div>
+        <div class="chat-title">${escapeHtml(title)}</div>
         <div class="chat-sub">${escapeHtml(timeAgo(chat.updated_at))} · ${plural("questions", questions)} · ${plural("documents", chat.doc_ids.length)}</div>
       </div>
       <button class="doc-open row-delete" type="button" title="${t("chat_delete")}"><i data-lucide="trash-2"></i></button>`;
@@ -870,12 +1146,19 @@ function renderChats() {
   icons();
 }
 
+// Henüz soru sorulmamış hukuk sohbetinin başlığı: belgenin adı
+function legalChatTitle(chat) {
+  const doc = findDocument(chat.doc_ids[0]);
+  return doc ? `${t("legal_chat_prefix")} · ${doc.title}` : t("legal_chat_prefix");
+}
+
 async function deleteChat(chat) {
   if (state.sending && chat.chat_id === state.chatId) {
     toast("info", t("chat_delete_busy"));
     return;
   }
-  if (!window.confirm(t("chat_delete_confirm", { title: (chat.title || t("chat_untitled")).slice(0, 80) }))) return;
+  const title = chat.title || (chat.mode === "legal" ? legalChatTitle(chat) : t("chat_untitled"));
+  if (!window.confirm(t("chat_delete_confirm", { title: title.slice(0, 80) }))) return;
   try {
     await api(`/api/chat/${encodeURIComponent(chat.chat_id)}`, { method: "DELETE" });
   } catch (error) {
@@ -899,6 +1182,19 @@ async function openChat(chatId) {
     return;
   }
 
+  // Hukuk sohbetinin analizi: mesajlardan önce gösterilir
+  let analysis = null;
+  if (history.mode === "legal") {
+    try {
+      analysis = await api(`/api/legal/analyses/${encodeURIComponent(chatId)}`);
+    } catch (error) {
+      analysis = { chat_id: chatId, doc_id: history.doc_ids[0], status: "failed", error_message: error.message, analysis: null };
+    }
+  }
+
+  stopAnalysisPolling();
+  state.mode = history.mode === "legal" ? "legal" : "general";
+  renderModeSwitch();
   const readyIds = new Set(state.documents.filter((d) => d.status === "ready").map((d) => d.doc_id));
   const available = history.doc_ids.filter((id) => readyIds.has(id));
   state.selected = new Set(available.slice(0, MAX_DOCS));
@@ -908,6 +1204,7 @@ async function openChat(chatId) {
   closeViewer();
   renderDocuments();
   startThread();
+  if (analysis) showAnalysis(analysis);
 
   let previousQuotes = null;
   for (const message of history.messages) {
@@ -952,7 +1249,7 @@ function autoGrow() {
 }
 
 function updateSendButton() {
-  els.send.disabled = state.sending || !els.input.value.trim() || !state.selected.size;
+  els.send.disabled = state.sending || !els.input.value.trim() || !canAsk();
 }
 
 // ---------- Sol kenar ----------
@@ -983,6 +1280,7 @@ els.send.addEventListener("click", () => sendMessage());
 els.webToggle.checked = localStorage.getItem(WEB_KEY) === "on";
 els.webToggle.addEventListener("change", () => localStorage.setItem(WEB_KEY, els.webToggle.checked ? "on" : "off"));
 els.newChat.addEventListener("click", newChat);
+els.modeButtons.forEach((button) => button.addEventListener("click", () => setMode(button.dataset.mode)));
 els.viewerClose.addEventListener("click", closeViewer);
 document.querySelectorAll("[data-lang]").forEach((button) =>
   button.addEventListener("click", () => switchLanguage(button.dataset.lang)));
@@ -1012,6 +1310,7 @@ document.addEventListener("keydown", (event) => {
 
 // ---------- Başlangıç ----------
 applySidebar();
+renderModeSwitch();
 renderEmptyState();
 // Önce oturum: cookie'siz paralel istekler ayrı ayrı oturum açar
 loadSession().then(() => {

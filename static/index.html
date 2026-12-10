@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Source+Serif+4:ital,wght@0,400;0,600;1,400&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/static/style.css?v=11">
+  <link rel="stylesheet" href="/static/style.css?v=12">
 </head>
 <body>
   <div class="app" id="app">
@@ -89,6 +89,10 @@
           <i data-lucide="panel-left"></i>
         </button>
         <div class="chips" id="selectedChips"></div>
+        <div class="mode-switch" role="group" aria-label="Sohbet modu" data-i18n-label="mode_switch">
+          <button type="button" data-mode="general" aria-pressed="true"><i data-lucide="messages-square"></i><span data-i18n="mode_general">Genel</span></button>
+          <button type="button" data-mode="legal" aria-pressed="false" title="Sözleşme analizi ve hukuk sohbeti" data-i18n-title="mode_legal_title"><i data-lucide="scale"></i><span data-i18n="mode_legal">Hukuk</span></button>
+        </div>
         <div class="lang-switch" role="group" aria-label="Arayüz dili" data-i18n-label="language_switch">
           <button type="button" data-lang="tr" lang="tr" title="Türkçe">TR</button>
           <button type="button" data-lang="en" lang="en" title="English">EN</button>
@@ -141,8 +145,8 @@
   <div class="toasts" id="toasts"></div>
 
   <script src="https://unpkg.com/lucide@1.84.0/dist/umd/lucide.min.js"></script>
-  <script src="/static/i18n.js?v=5"></script>
+  <script src="/static/i18n.js?v=6"></script>
   <script src="/static/viewer.js?v=3"></script>
-  <script src="/static/app.js?v=11"></script>
+  <script src="/static/app.js?v=12"></script>
 </body>
 </html>
