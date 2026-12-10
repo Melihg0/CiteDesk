@@ -1,11 +1,11 @@
 import logging
 import mimetypes
 import os
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from core.config import settings
@@ -14,6 +14,7 @@ from core.errors import (
     ConflictError,
     ExternalServiceError,
     FileTooLargeError,
+    ForbiddenError,
     InvalidInputError,
     NotFoundError,
     ServiceBusyError,
@@ -23,15 +24,16 @@ from core.errors import (
 from core.messages import get_message
 from db.connection import init_sqlite
 from db.qdrant_db import init_qdrant
-from routers.body_limit import BodyTooLargeError, RequestBodyLimit
+from routers.body_limit import UPLOAD_PATH, BodyTooLargeError, RequestBodyLimit
 from routers.chat_router import router as chat_router
 from routers.document_router import router as document_router
 from routers.legal_router import router as legal_router
-from routers.session_router import attach_session, get_ui_language
+from routers.session_router import attach_session, get_client_ip, get_ui_language, is_cross_site_write
 from routers.session_router import router as session_router
 from services.chat.conversation_summary import shutdown_summaries
 from services.legal.analysis import fail_interrupted_analyses, shutdown_analyses
 from services.session.lifecycle import start_cleanup, stop_cleanup
+from services.session.limits import ensure_upload_room
 from services.sources.library import delete_orphan_pdfs, fail_interrupted_documents, start_discarding_points
 from services.sources.pipeline import shutdown_processing
 from services.sources.youtube_download import clear_audio_dir
@@ -39,6 +41,7 @@ from services.sources.youtube_download import clear_audio_dir
 # Uygulama hatalarının HTTP durum kodları; alt sınıf listede yoksa en yakın üst sınıfın kodu geçerlidir
 STATUS_BY_ERROR: dict[type[AppError], int] = {
     InvalidInputError: 400,
+    ForbiddenError: 403,
     NotFoundError: 404,
     ConflictError: 409,
     FileTooLargeError: 413,
@@ -86,9 +89,27 @@ app = FastAPI(
     redoc_url="/redoc" if settings.API_DOCS_ENABLED else None,
     openapi_url="/openapi.json" if settings.API_DOCS_ENABLED else None,
 )
+async def guard_api_writes(request: Request, call_next: Callable[[Request], Awaitable[Response]]) -> Response:
+    """
+    Gövde okunmadan önceki kontroller (attach_session'ın içinde çalışır): başka bir siteden gönderilen ve veri değiştiren
+    tarayıcı isteği 403 (ziyaretçinin IP hakkını başka site harcatamasın); yükleme ya da reddedilen yükleme hakkı bitmişse
+    PDF yüklemesi 20 MB'lık gövde okunmadan 429.
+    """
+    if request.url.path.startswith("/api/"):
+        try:
+            if is_cross_site_write(request):
+                raise ForbiddenError("cross_site_request")
+            if request.method == "POST" and request.url.path == UPLOAD_PATH:
+                ensure_upload_room(request.state.session_id, get_client_ip(request))
+        except AppError as error:
+            return handle_app_error(request, error)
+    return await call_next(request)
+
+
 # Son eklenen en dışta çalışır. Gövde sınırı oturum ara katmanının içinde kalmalı: dışında kalırsa onun görev
-# grubu hatayı sarar ve FastAPI 413 yerine 400 döndürür
+# grubu hatayı sarar ve FastAPI 413 yerine 400 döndürür. guard_api_writes oturumu kullandığı için attach_session'ın içinde
 app.add_middleware(RequestBodyLimit)
+app.middleware("http")(guard_api_writes)
 app.middleware("http")(attach_session)
 
 

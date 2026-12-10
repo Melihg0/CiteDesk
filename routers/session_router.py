@@ -1,5 +1,6 @@
 """Oturumun HTTP tarafı: cookie'yi okuyup yazan ara katman, diğer router'ların bağımlılıkları ve oturum endpoint'i."""
 from collections.abc import Awaitable, Callable
+from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, Request, Response
 from fastapi.concurrency import run_in_threadpool
@@ -12,6 +13,8 @@ from services.session.lifecycle import resolve_session
 from services.session.limits import get_usage, normalize_ip
 
 router = APIRouter(prefix="/api/session", tags=["Session"])
+WRITE_METHODS: tuple[str, ...] = ("POST", "PUT", "PATCH", "DELETE")
+SAME_SITE_FETCHES: tuple[str, ...] = ("same-origin", "none")
 
 
 async def attach_session(request: Request, call_next: Callable[[Request], Awaitable[Response]]) -> Response:
@@ -36,6 +39,21 @@ async def attach_session(request: Request, call_next: Callable[[Request], Awaita
     )
     response.headers["Cache-Control"] = "private"  # oturuma özel cevaplar ortak önbellekte tutulmasın
     return response
+
+
+def is_cross_site_write(request: Request) -> bool:
+    """
+    Veri değiştiren isteğin başka bir siteden tarayıcıyla gönderilip gönderilmediğini söyler. Tarayıcı Sec-Fetch-Site
+    başlığını kendisi yazar (sayfa değiştiremez); başlık yoksa (eski tarayıcı) Origin'in adresi Host ile karşılaştırılır.
+    İkisi de yoksa istek tarayıcı dışından gelir: başka bir sitenin ziyaretçi adına gönderdiği istek değildir.
+    """
+    if request.method not in WRITE_METHODS:
+        return False
+    fetch_site: str | None = request.headers.get("sec-fetch-site")
+    if fetch_site is not None:
+        return fetch_site not in SAME_SITE_FETCHES
+    origin: str | None = request.headers.get("origin")
+    return origin is not None and urlsplit(origin).netloc != request.headers.get("host")
 
 
 def get_session_id(request: Request) -> str:

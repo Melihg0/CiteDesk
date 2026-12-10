@@ -68,6 +68,19 @@ def reserve_upload(session_id: str, client_ip: str) -> Iterator[None]:
         raise
 
 
+def ensure_upload_room(session_id: str, client_ip: str) -> None:
+    """
+    Yükleme hakkı ya da reddedilen yükleme payı bitmişse TooManyRequestsError; hiçbir şey ayırmaz. Yükleme gövdesi
+    okunmadan önce çağrılır (asıl ayırma reserve_upload'da).
+    """
+    if not settings.LIMITS_ENABLED:
+        return
+    with _lock:
+        now: float = _now()
+        _ensure_room(REJECTED_UPLOAD, _keys(REJECTED_UPLOAD, session_id, client_ip), now)
+        _ensure_room(UPLOAD, _keys(UPLOAD, session_id, client_ip), now)
+
+
 def count_question(session_id: str, client_ip: str) -> None:
     """Bir soru hakkı harcar; hak yoksa TooManyRequestsError. Sonraki hatalarda hak geri verilmez."""
     if settings.LIMITS_ENABLED:

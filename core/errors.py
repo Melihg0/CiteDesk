@@ -31,6 +31,10 @@ class CostlyInputError(InvalidInputError):
     """İstek geçersiz ve kontrolü sunucuya pahalıya mal oldu (ör. süre sınırına kadar ayrıştırılan dosya): yükleme hakkı geri verilmez."""
 
 
+class ForbiddenError(AppError):
+    """İstek bu yoldan kabul edilmiyor (ör. başka bir siteden gönderilen tarayıcı isteği)."""
+
+
 class NotFoundError(AppError):
     """İstenen kayıt veya dosya yok."""
 

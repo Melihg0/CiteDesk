@@ -31,6 +31,10 @@ MESSAGES: dict[str, dict[str, str]] = {
         "tr": "24 saatlik belge yükleme hakkınız doldu ({limit} belge). Yaklaşık {hours} saat sonra tekrar deneyin.",
         "en": "You have used your {limit} document uploads for 24 hours. Try again in about {hours} h.",
     },
+    "cross_site_request": {
+        "tr": "Bu istek başka bir siteden gönderildiği için kabul edilmedi.",
+        "en": "This request was rejected because it was sent from another site.",
+    },
     "limit_rejected_uploads": {
         "tr": "Son 24 saatte çok sayıda yükleme reddedildi ({limit}). Yaklaşık {hours} saat sonra tekrar deneyin.",
         "en": "Too many uploads were rejected in the last 24 hours ({limit}). Try again in about {hours} h.",
