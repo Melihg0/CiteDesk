@@ -41,6 +41,15 @@ def count_processing_analyses(session_id: str | None = None) -> int:
         return conn.execute(query, params).fetchone()[0]
 
 
+def is_legal_analysis_processing(chat_id: str) -> bool:
+    """Analiz kaydı var ve hâlâ 'processing' durumundaysa True (sohbet ya da belge silinince kayıt da silinir)."""
+    with get_db_connection() as conn:
+        row = conn.execute(
+            "SELECT 1 FROM legal_analyses WHERE chat_id = ? AND status = ?", (chat_id, settings.DOC_STATUS_PROCESSING)
+        ).fetchone()
+        return row is not None
+
+
 def finish_legal_analysis(chat_id: str, result: dict, partial: bool, model: str) -> bool:
     """
     Analizi 'ready' yapar ve sonucunu yazar. Kayıt artık 'processing' değilse (sohbet ya da belge silinmiş) hiçbir

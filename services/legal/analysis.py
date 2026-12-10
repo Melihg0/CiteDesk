@@ -7,6 +7,7 @@ import functools
 import json
 import logging
 import re
+import threading
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 
@@ -21,6 +22,7 @@ from db.legal import (
     fail_stale_legal_analyses,
     finish_legal_analysis,
     get_legal_analysis,
+    is_legal_analysis_processing,
 )
 from models.schemas import LegalAnalysis
 from services.chat.quote_check import check_quotes, normalize_text
@@ -34,6 +36,8 @@ logger = logging.getLogger(__name__)
 
 # Analizler kendi tek işlik sırasında çalışır (yükleme sırasından ayrı): aynı anda tek analiz
 analysis_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="legal-analysis")
+# Sınır kontrolü ile analiz kaydının açılışı arasına başka analiz girmesin (tek worker: süreç içi kilit yeter)
+_start_lock = threading.Lock()
 
 _SEVERITY_ORDER: dict[str, int] = {"high": 0, "medium": 1, "low": 2}
 _ELLIPSIS: re.Pattern = re.compile(r"\.{3,}|…")
@@ -51,20 +55,27 @@ def validate_analysis_request(doc_id: str, session_id: str) -> dict:
         raise InvalidInputError("legal_source_unsupported")
     if document["status"] != settings.DOC_STATUS_READY:
         raise ConflictError("documents_not_ready")
+    _ensure_analysis_room(session_id)
+    return document
+
+
+def _ensure_analysis_room(session_id: str) -> None:
+    """Oturumun bitmemiş analizi varsa ya da analiz sırası doluysa TooManyRequestsError."""
     if count_processing_analyses(session_id) >= settings.LEGAL_MAX_PENDING_PER_SESSION:
         raise TooManyRequestsError("legal_analysis_running")
     if count_processing_analyses() >= settings.LEGAL_MAX_PENDING_ANALYSES:
         raise TooManyRequestsError("legal_queue_full")
-    return document
 
 
 def start_analysis(document: dict, session_id: str, language: str) -> dict:
     """
     Hukuk sohbetini ve 'processing' durumundaki analiz kaydını açar, analizi sıraya verir. language analizin yazılacağı
-    arayüz dilidir ("tr" / "en"). Sohbet kimliğini ve durumu döndürür.
+    arayüz dilidir ("tr" / "en"). Sınırlar bu arada dolduysa TooManyRequestsError. Sohbet kimliğini ve durumu döndürür.
     """
     chat_id: str = str(uuid.uuid4())
-    create_legal_chat(chat_id, session_id, document["doc_id"], language)
+    with _start_lock:
+        _ensure_analysis_room(session_id)   # istekteki ilk kontrolden sonra başka bir istek araya girmiş olabilir
+        create_legal_chat(chat_id, session_id, document["doc_id"], language)
     analysis_executor.submit(run_analysis, chat_id, document, language)
     return {"chat_id": chat_id, "doc_id": document["doc_id"], "status": settings.DOC_STATUS_PROCESSING}
 
@@ -72,8 +83,12 @@ def start_analysis(document: dict, session_id: str, language: str) -> dict:
 def run_analysis(chat_id: str, document: dict, language: str) -> None:
     """
     Arka plan işi: belgenin bütün chunk'larını okur, analizi üretir, alıntıları doğrular ve sonucu yazar. Sohbet ya da
-    belge bu sırada silindiyse sonuç yazılmaz. Hata olursa analiz 'failed' olur; ham hata yalnızca log'a gider.
+    belge bu sırada silindiyse sonuç yazılmaz; sırada beklerken silindiyse hiç başlamaz (modele gidilmez). Hata olursa
+    analiz 'failed' olur; ham hata yalnızca log'a gider.
     """
+    if not is_legal_analysis_processing(chat_id):
+        logger.info(f"Analiz sırada beklerken sohbet ya da belge silinmiş, başlatılmadı (chat_id={chat_id})")
+        return
     try:
         chunks: list[dict] = get_document_chunks(document["doc_id"], document["qdrant_collection"])
         if not chunks:

@@ -4,6 +4,7 @@ chunk, embedding, Qdrant kaydı, ön özet ve durum güncellemesi bütün türle
 """
 import logging
 import os
+import threading
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from typing import BinaryIO
@@ -56,6 +57,8 @@ processing_executor = ThreadPoolExecutor(
     max_workers=settings.UPLOAD_MAX_PARALLEL_JOBS,
     thread_name_prefix="doc-ingest"
 )
+# Sıra kontrolü ile 'processing' kaydının açılışı arasına başka yükleme girmesin (tek worker: süreç içi kilit yeter)
+_queue_lock = threading.Lock()
 
 
 def clean_title(filename: str | None) -> str:
@@ -140,21 +143,23 @@ def find_existing_upload(session_id: str, source_type: str, location: str) -> di
 def submit_source(doc_id: str, session_id: str, source_type: str, title: str, location: str) -> dict:
     """
     İstek içindeki hızlı işleri yapar (türün kontrolü, chunk'lama, 'processing' kaydı), kalanını
-    arka plana verir ve yükleme cevabını döndürür.
+    arka plana verir ve yükleme cevabını döndürür. Sıra bu arada dolduysa TooManyRequestsError.
     """
     page_count, pages = SOURCE_TYPES[source_type].check(location)
     chunks: list[dict] | None = None if pages is None else _chunk_pages(source_type, pages)
     chunk_count: int | None = None if chunks is None else len(chunks)
 
-    save_document_record(
-        doc_id=doc_id,
-        session_id=session_id,
-        title=title,
-        source_type=source_type,
-        source_path_or_url=location,
-        page_count=page_count,
-        chunk_count=chunk_count
-    )
+    with _queue_lock:
+        _ensure_queue_has_room()   # istekteki ilk kontrolden sonra başka yüklemeler sırayı doldurmuş olabilir
+        save_document_record(
+            doc_id=doc_id,
+            session_id=session_id,
+            title=title,
+            source_type=source_type,
+            source_path_or_url=location,
+            page_count=page_count,
+            chunk_count=chunk_count
+        )
     processing_executor.submit(process_document_in_background, doc_id, source_type, title, location, chunks)
 
     return {
