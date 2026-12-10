@@ -241,7 +241,11 @@ RECENT MESSAGES are only for understanding references and the language of very s
             "You receive an EARLIER CONVERSATION SUMMARY, RECENT MESSAGES (they may be empty) and the NEW MESSAGE.",
         ) + """
 
-EARLIER CONVERSATION SUMMARY describes the older part of the conversation. Use it only when the NEW MESSAGE refers back to something that is not in RECENT MESSAGES (for example "the first thing I asked", "the topic from the beginning"): then name that earlier topic explicitly in search_query. In every other case ignore the summary: it must not change the intent and must not add anything to search_query."""
+EARLIER CONVERSATION SUMMARY describes the older part of the conversation; it is written in English. Use it only when the NEW MESSAGE refers back to something that is not in RECENT MESSAGES (for example "the first thing I asked", "the topic from the beginning"). In that case:
+- intent is "new_question";
+- find the earlier topic in the summary and name it explicitly in search_query (the method, part, setting or figure that was discussed), replacing the reference;
+- search_query stays in the language of the NEW MESSAGE: translate the topic from the summary, do not copy English sentences from it.
+In every other case ignore the summary: it must not change the intent and must not add anything to search_query."""
     return prompt
 
 
