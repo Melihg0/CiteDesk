@@ -29,6 +29,7 @@ HTML_CONTENT_TYPES: tuple[str, ...] = ("text/html", "application/xhtml+xml")
 ALLOWED_CONTENT_ENCODINGS: tuple[str, ...] = ("", "identity", "gzip", "deflate")
 REDIRECT_STATUSES: tuple[int, ...] = (301, 302, 303, 307, 308)
 _BLOCKED_NETWORKS = tuple(ipaddress.ip_network(network) for network in settings.WEB_BLOCKED_NETWORKS)
+_IPV6_GLOBAL_UNICAST = ipaddress.ip_network(settings.WEB_IPV6_GLOBAL_UNICAST)
 _FORBIDDEN_URL_CHARS = re.compile(r"[\s\x00-\x1f\x7f]")
 _NUMERIC_HOST = re.compile(r"[0-9a-fA-FxX.]+")   # inet_aton'un kabul ettiği ondalık/sekizlik/onaltılık yazımlar
 
@@ -65,10 +66,13 @@ def is_public_address(address: ipaddress.IPv4Address | ipaddress.IPv6Address) ->
     """
     Adresin herkese açık internet adresi olup olmadığını söyler. IPv4'ü içinde taşıyan IPv6 yazımları
     (::ffff:a.b.c.d, 6to4, Teredo) içindeki IPv4 ile de kontrol edilir; ayrıca is_global'in genel saydığı
-    ama sunucudan erişilebilen aralıklar (Azure sanal ağ servisi, NAT64) yasaktır.
+    ama sunucudan erişilebilen aralıklar (Azure sanal ağ servisi, NAT64) ve küresel tek-yayın aralığı dışındaki
+    IPv6 adresleri yasaktır.
     """
     candidates: list = [address]
     if isinstance(address, ipaddress.IPv6Address):
+        if address not in _IPV6_GLOBAL_UNICAST and address.ipv4_mapped is None:
+            return False
         embedded = [address.ipv4_mapped, address.sixtofour, address.teredo[1] if address.teredo else None]
         candidates += [item for item in embedded if item is not None]
     for candidate in candidates:

@@ -44,6 +44,7 @@ class Settings:
     LIMIT_QUESTIONS: int = 30
     LIMIT_REJECTED_UPLOADS: int = 20  # dosyası/adresi reddedilen yükleme; dolunca yükleme 429 (hak geri verilse de sayılır)
     LIMIT_IPV6_PREFIX: int = 64  # aynı ön ekteki IPv6 adresleri tek istemci sayılır
+    LIMIT_SWEEP_INTERVAL_SECONDS: int = 10 * 60  # süresi geçen sayaç kayıtlarının bütün anahtarlarda atılma aralığı
 
     GROQ_API_KEY = os.getenv("GROQ_API_KEY")
     GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
@@ -205,6 +206,8 @@ class Settings:
     WEB_USER_AGENT: str = "Mozilla/5.0 (compatible; CiteDesk/1.0; +https://citedesk.dev)"
     # is_global'in yanlışlıkla genel saydığı ama sunucudan erişilebilen aralıklar: Azure sanal ağ servisi, NAT64
     WEB_BLOCKED_NETWORKS: tuple[str, ...] = ("168.63.129.16/32", "64:ff9b::/96", "64:ff9b:1::/48")
+    # IPv6'da yalnızca küresel tek-yayın aralığı; IPv4 uyumlu (::a.b.c.d), SIIT (::ffff:0:a.b.c.d), site-local (fec0::/10) dışarıda
+    WEB_IPV6_GLOBAL_UNICAST: str = "2000::/3"
     WEB_BLOCKED_HOST_SUFFIXES: tuple[str, ...] = (".localhost", ".local", ".internal", ".localdomain", ".home.arpa")
     # Web araması (services/web_search/): ddgs birincil, TAVILY_API_KEY varsa Tavily yedek. Sayfalar Faz 8'in güvenli
     # getiricisiyle açılır; modele sayfa başına soruyla en çok örtüşen bir parça gider, alıntılar tam sayfa metninde doğrulanır
@@ -277,7 +280,6 @@ class Settings:
 
     # Log'a yazılan metinlerin üst sınırları (belge metni hiç yazılmaz)
     LOG_QUESTION_MAX_CHARS: int = 300            # Kullanıcı sorusu ve arama sorusu
-    LOG_QUOTE_MAX_CHARS: int = 150               # Alıntı
     LOG_ERROR_MAX_CHARS: int = 300               # Dış servis hata ayrıntısı (cevap metni içerebilir)
     LOG_URL_MAX_CHARS: int = 200                 # Kullanıcının verdiği web adresi
 

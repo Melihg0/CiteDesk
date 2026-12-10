@@ -20,6 +20,7 @@ REJECTED_UPLOAD: str = "rejected_upload"  # dosyası ya da adresi reddedilen yü
 # (işlem, anahtar) -> penceredeki kullanım zamanları, eskiden yeniye
 _events: dict[tuple[str, str], deque[float]] = {}
 _lock = threading.Lock()
+_last_sweep: float = 0.0
 
 
 def normalize_ip(host: str | None) -> str:
@@ -149,8 +150,7 @@ def _consume(action: str, session_id: str, client_ip: str, also_check: str | Non
         if also_check:
             _ensure_room(also_check, _keys(also_check, session_id, client_ip), now)
         _ensure_room(action, keys, now)
-        for key in keys:
-            _events.setdefault(key, deque()).append(now)
+        _append(keys, now)
         return now
 
 
@@ -174,9 +174,21 @@ def _ensure_room(action: str, keys: list[tuple[str, str]], now: float) -> None:
 def _record_rejection(session_id: str, client_ip: str) -> None:
     """Reddedilen yüklemeyi oturum ve IP sayacına sınıra bakmadan yazar."""
     with _lock:
-        now: float = _now()
-        for key in _keys(REJECTED_UPLOAD, session_id, client_ip):
-            _events.setdefault(key, deque()).append(now)
+        _append(_keys(REJECTED_UPLOAD, session_id, client_ip), _now())
+
+
+def _append(keys: list[tuple[str, str]], now: float) -> None:
+    """
+    Anahtarlara kayıt ekler; son süpürmeden bu yana aralık geçtiyse önce bütün anahtarların süresi geçen kayıtlarını atar
+    (bir daha istek göndermeyen istemcinin anahtarı bellekte kalmasın). Kilit altında çağrılır.
+    """
+    global _last_sweep
+    if now - _last_sweep >= settings.LIMIT_SWEEP_INTERVAL_SECONDS:
+        for key in list(_events):
+            _active(key, now)
+        _last_sweep = now
+    for key in keys:
+        _events.setdefault(key, deque()).append(now)
 
 
 def _release(action: str, session_id: str, client_ip: str, stamp: float) -> None:

@@ -169,7 +169,7 @@ def check_quotes(
                 seen.add(quote_normalized)
                 break
         else:
-            logger.info(f"Alıntı doğrulanamadı: {quote[:settings.LOG_QUOTE_MAX_CHARS]!r}")
+            logger.info(f"Alıntı doğrulanamadı ({len(quote)} karakter)")
 
         if len(verified) == max_count:
             break
