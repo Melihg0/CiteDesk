@@ -14,7 +14,8 @@ class GeneratedAnswer(NamedTuple):
     """
     Bir sohbet cevabının tamamı. verified ve web_verified, kayıtta saklanacak doğrulanmış alıntılardır (chunk_text dahil);
     model cevabı yazan model (hazır özette yok); web_status web aramasının durumudur: "" (kullanılmadı),
-    "used" (sonuçlar modele gitti) ya da "unavailable" (arama istendi ama yapılamadı).
+    "used" (sonuçlar modele gitti) ya da "unavailable" (arama istendi ama yapılamadı). sent_chunks, cevabı yazan modele
+    giden chunk'ların (doc_id, metin) ikilileridir (aynı chunk'larla ikinci istek atmamak için).
     """
 
     response: ChatResponse
@@ -22,6 +23,7 @@ class GeneratedAnswer(NamedTuple):
     web_verified: list[dict]
     model: str | None
     web_status: str
+    sent_chunks: frozenset[tuple[str, str]] = frozenset()
 
 
 # Tipografik tırnak, kesme ve tire karakterlerinin düz karşılıkları

@@ -256,15 +256,16 @@ class Settings:
     # payı en fazla 7.000). Sağlayıcıya göre ayrı kurulan isteklerde ("gemini" / "groq") Gemini bütçesi daha büyük
     # olabilir. Sıcaklık yalnızca Groq modellerine gönderilir
     # Genel sohbet: belge chunk'ları önce sağlayıcının chunk sınırına indirilir, sonra giriş bütçesine sığdırılır.
-    # Arama TOP_K_CHUNKS chunk getirir; Gemini sınırı büyütülürse arama da büyütülmeli
+    # Belge araması sağlayıcıların en büyük RAG_CHAT_MAX_CHUNKS'ı kadar getirir
     RAG_CHAT_TEMPERATURE: float = 0.3           # Alıntı doğruluğu için düşük
-    RAG_CHAT_MAX_INPUT_TOKENS: dict[str, int] = {"gemini": 5200, "groq": 5200}
+    # Gemini: belgenin tamamı (RAG_CHAT_FULL_TEXT_MAX_TOKENS) + dolu hafıza + özet + hukuk analizinin kısa hali kırpılmadan sığar
+    RAG_CHAT_MAX_INPUT_TOKENS: dict[str, int] = {"gemini": 25000, "groq": 5200}
     RAG_CHAT_MAX_CHUNKS: dict[str, int] = {"gemini": 4, "groq": 4}
     RAG_CHAT_MEMORY_MESSAGE_MAX_CHARS: dict[str, int] = {"gemini": 900, "groq": 900}  # hafızadaki her mesaj
     # Arama sonucundaki her chunk'ın belgedeki önceki ve sonraki chunk'ı da gider (bölünmüş cümle, tablo, slayt)
     RAG_CHAT_NEIGHBOR_CHUNKS: dict[str, bool] = {"gemini": False, "groq": False}
     # Seçili belgelerin metninin tamamı bu sınırın (token) altındaysa arama sonucu yerine hepsi gider; 0: kapalı
-    RAG_CHAT_FULL_TEXT_MAX_TOKENS: dict[str, int] = {"gemini": 0, "groq": 0}
+    RAG_CHAT_FULL_TEXT_MAX_TOKENS: dict[str, int] = {"gemini": 20000, "groq": 0}
     RAG_CHAT_MAX_COMPLETION_TOKENS: int = 1800  # Cevap üst sınırı (düşünme dahil)
 
     # Hukuk analizi (services/legal/): Gemini'ye belgenin tamamı (bütçeyi aşmazsa), Groq yedeğine belgenin bir kısmı gider. Arka planda,

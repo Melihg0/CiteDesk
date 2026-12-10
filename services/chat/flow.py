@@ -216,7 +216,8 @@ def _answer_from_chunks(
         )
 
     # Devam sorusu önceki chunk'larla cevapsız kaldıysa belgede bir kez aranır; olmazsa ilk cevap korunur.
-    # Web cevabı doluysa cevap zaten verilmiştir, yeniden arama yapılmaz
+    # Web cevabı doluysa cevap zaten verilmiştir, yeniden arama yapılmaz. Bulunanların hepsi ilk cevabı yazan modele zaten
+    # gittiyse (ör. belgenin tamamı gitmişti) aynı istek ikinci kez gönderilmez
     if (
         used_previous_chunks and answer.response.status == "not_found" and not answer.response.web_answer
         and elapsed_seconds() < settings.CHAT_OPTIONAL_STEP_CUTOFF_SECONDS
@@ -224,10 +225,13 @@ def _answer_from_chunks(
         logger.info("Devam sorusu cevapsız kaldı, belgede aranıyor")
         try:
             new_chunks: list[dict] = _search_documents(search_text, documents)
-            if new_chunks:
+            if web is not None:
+                new_chunks = new_chunks[:max(settings.WEB_DOC_CHUNKS.values())]
+            if new_chunks and {(chunk["doc_id"], chunk["text"]) for chunk in new_chunks} <= answer.sent_chunks:
+                logger.info("Aramanın bulduğu chunk'lar ilk cevabın modeline zaten gitmişti, ikinci istek gönderilmiyor")
+            elif new_chunks:
                 retry: GeneratedAnswer = generate_answer(
-                    new_chunks[:max(settings.WEB_DOC_CHUNKS.values())] if web is not None else new_chunks,
-                    documents, question, history, route.language, summary, web, legal_brief,
+                    new_chunks, documents, question, history, route.language, summary, web, legal_brief
                 )
                 if retry.response.status == "found":
                     answer = retry
@@ -324,5 +328,6 @@ def generate_answer(
         if web is not None else []
     )
     return GeneratedAnswer(
-        build_chat_response(model_answer, verified, web_verified), verified, web_verified, model, "used" if web is not None else ""
+        build_chat_response(model_answer, verified, web_verified), verified, web_verified, model,
+        "used" if web is not None else "", frozenset((chunk["doc_id"], chunk["text"]) for chunk in sent_chunks),
     )
