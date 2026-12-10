@@ -7,6 +7,8 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
+from starlette.datastructures import MutableHeaders
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from core.config import settings
 from core.errors import (
@@ -89,6 +91,29 @@ app = FastAPI(
     redoc_url="/redoc" if settings.API_DOCS_ENABLED else None,
     openapi_url="/openapi.json" if settings.API_DOCS_ENABLED else None,
 )
+class SecurityHeaders:
+    """Her cevaba config.SECURITY_HEADERS başlıklarını ekler (cevap kendisi koyduysa dokunmaz); Swagger sayfaları CSP almaz."""
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        csp_exempt: bool = scope["path"].startswith(settings.CSP_EXEMPT_PATH_PREFIXES)
+
+        async def send_with_headers(message: Message) -> None:
+            if message["type"] == "http.response.start":
+                headers = MutableHeaders(scope=message)
+                for name, value in settings.SECURITY_HEADERS.items():
+                    if not (csp_exempt and name == "Content-Security-Policy"):
+                        headers.setdefault(name, value)
+            await send(message)
+
+        await self.app(scope, receive, send_with_headers)
+
+
 async def guard_api_writes(request: Request, call_next: Callable[[Request], Awaitable[Response]]) -> Response:
     """
     Gövde okunmadan önceki kontroller (attach_session'ın içinde çalışır): başka bir siteden gönderilen ve veri değiştiren
@@ -111,6 +136,7 @@ async def guard_api_writes(request: Request, call_next: Callable[[Request], Awai
 app.add_middleware(RequestBodyLimit)
 app.middleware("http")(guard_api_writes)
 app.middleware("http")(attach_session)
+app.add_middleware(SecurityHeaders)
 
 
 @app.exception_handler(AppError)

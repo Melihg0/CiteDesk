@@ -15,6 +15,7 @@ document.addEventListener("webviewerloaded", (event) => {
   options.set("disablePreferences", true);   // tarayıcıda saklı eski tercihler bunları ezmesin
   options.set("localeProperties", { lang: uiLanguage === "tr" ? "tr" : "en-US" });
   options.set("enableScripting", false);     // yüklenen PDF'in içindeki JavaScript çalışmasın
+  options.set("externalLinkTarget", 2);      // PDF'teki bağlantı yeni sekmede açılır (BLANK); uygulamanın sekmesini yönlendiremez
   options.set("annotationEditorMode", -1);   // düzenleme araçları kapalı
   options.set("sidebarViewOnLoad", 0);
   options.set("viewOnLoad", 1);              // son bakılan yere değil, istenen sayfaya

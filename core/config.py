@@ -11,6 +11,22 @@ class Settings:
     SESSION_COOKIE_SECURE: bool = not IS_DEVELOPMENT  # canlıda cookie yalnızca HTTPS ile gider
     CLEANUP_ENABLED: bool = not IS_DEVELOPMENT        # süresi dolan oturumların verisini silme
 
+    # Her cevaba eklenen güvenlik başlıkları. CSP: arayüz satır içi betik/stil kullanmaz; PDF.js 'wasm-unsafe-eval' ve blob:
+    # işçisi ister; Lucide unpkg'den (SRI'lı), yazı tipleri Google Fonts'tan, video YouTube'dan. Swagger sayfaları CSP almaz
+    SECURITY_HEADERS: dict[str, str] = {
+        "X-Content-Type-Options": "nosniff",
+        "Referrer-Policy": "strict-origin-when-cross-origin",
+        "X-Frame-Options": "SAMEORIGIN",
+        "Content-Security-Policy": (
+            "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' https://unpkg.com; "
+            "style-src 'self' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; "
+            "img-src 'self' data: blob:; connect-src 'self' blob: data:; worker-src 'self' blob:; media-src 'self' blob:; "
+            "frame-src 'self' https://www.youtube.com; object-src 'none'; base-uri 'none'; form-action 'self'; "
+            "frame-ancestors 'self'"
+        ),
+    }
+    CSP_EXEMPT_PATH_PREFIXES: tuple[str, ...] = ("/docs", "/redoc")
+
     # Arayüzün yazdığı dil cookie'si ("tr" / "en"); yoksa Türkçe. Cevabın dilini etkilemez
     UI_LANGUAGE_COOKIE_NAME: str = "ui_lang"
 

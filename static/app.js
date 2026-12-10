@@ -148,7 +148,9 @@ function textFragmentUrl(sourceUrl, text) {
   const parts = words.length <= FRAGMENT_EDGE_WORDS * 2
     ? [part(words)]
     : [part(words.slice(0, FRAGMENT_EDGE_WORDS)), part(words.slice(-FRAGMENT_EDGE_WORDS))];
-  return parts.every(Boolean) ? `${sourceUrl}#:~:text=${parts.join(",")}` : sourceUrl;
+  // Adreste zaten # varsa yönerge onun arkasına eklenir (#bolum:~:text=...); ikinci # bağlantıyı bozar
+  const separator = sourceUrl.includes("#") ? ":~:text=" : "#:~:text=";
+  return parts.every(Boolean) ? `${sourceUrl}${separator}${parts.join(",")}` : sourceUrl;
 }
 
 // Web belgesinin adresi yalnızca http(s) ise bağlantı olarak kullanılır
