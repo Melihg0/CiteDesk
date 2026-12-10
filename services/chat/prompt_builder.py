@@ -53,10 +53,10 @@ def select_document_chunks(provider: str, chunks: list[dict], documents: list[di
     expanded: dict[tuple, dict] = {}
     for chunk in selected:
         index: int | None = chunk.get("chunk_index")
-        around: list[tuple] = [] if index is None else [(chunk["doc_id"], index - 1), (chunk["doc_id"], index + 1)]
-        before, after = ([by_position[key]] if key in by_position else [] for key in around) if around else ([], [])
-        for item in [*before, chunk, *after]:
-            expanded.setdefault(chunk_key(item), item)
+        for offset in (-1, 0, 1) if index is not None else (0,):
+            item: dict | None = chunk if offset == 0 else by_position.get((chunk["doc_id"], index + offset))
+            if item is not None:
+                expanded.setdefault(chunk_key(item), item)
     return list(expanded.values())
 
 
