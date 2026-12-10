@@ -4,6 +4,7 @@ sınırlarını yerelde sayar. Soğuma ve dakikalık sayaç süreç belleğinde,
 """
 import logging
 import threading
+import time
 from collections.abc import Callable
 
 from pydantic import BaseModel, ValidationError
@@ -38,7 +39,7 @@ def call_llm(
     chain_name: str,
     prompt: Prompt,
     response_model: type[BaseModel],
-    max_completion_tokens: int,
+    max_completion_tokens: int | dict[str, int],
     temperature: float,
     timeout_seconds: int = settings.LLM_TIMEOUT_SECONDS,
     thinking_allowance_tokens: int = settings.LLM_GEMINI_THINKING_ALLOWANCE_TOKENS,
@@ -46,15 +47,23 @@ def call_llm(
     """
     İsteği zincirdeki modellere sırayla gönderir; response_model ile doğrulanan ilk cevabı ve cevabı
     veren modelin adını döndürür. prompt bir fonksiyonsa istek her sağlayıcı için ayrı kurulur (bir kez, ilk
-    gerektiğinde) ve giriş tokenı sağlayıcının kendi isteğinden sayılır. Aynı model aynı istekte tekrar denenmez.
-    Soğumadaki modeller atlanır; denenecek başka model yoksa soğumalar yok sayılıp bir tur daha bakılır (sayacı
-    dolan model yine atlanır). Kalan süre bir denemeye yetmiyorsa ya da hiçbir model cevap vermezse
-    LLMChainUnavailableError. thinking_allowance_tokens Gemini'de cevap sınırına eklenen düşünme payıdır.
+    gerektiğinde) ve giriş tokenı sağlayıcının kendi isteğinden sayılır; max_completion_tokens de sağlayıcıya göre
+    ({"gemini": ..., "groq": ...}) verilebilir. Bir model yalnızca zincirde birden çok kez yazılıysa (hukuk analizi)
+    yeniden denenir: başarısız denemeden sonra LLM_SAME_MODEL_RETRY_WAIT_SECONDS beklenir; modelin soğuması bu
+    süreden uzunsa beklemeden atlanır. Soğumadaki modeller atlanır; denenecek başka model yoksa soğumalar yok
+    sayılıp bir tur daha bakılır (sayacı dolan model yine atlanır). Kalan süre bir denemeye yetmiyorsa ya da
+    hiçbir model cevap vermezse LLMChainUnavailableError. thinking_allowance_tokens Gemini'de cevap sınırına
+    eklenen düşünme payıdır.
     """
     built: dict[str, tuple[list[dict], int]] = {}   # sağlayıcı -> (mesajlar, giriş tokenı)
     attempted: bool = False
+    last_failed: str | None = None   # az önce başarısız olan model (zincirde tekrar yazılmışsa beklenir)
     for ignore_cooldowns in (False, True):
         for model, thinking in settings.LLM_CHAINS[chain_name]:
+            if model == last_failed:
+                if _cooling_seconds(model) > settings.LLM_SAME_MODEL_RETRY_WAIT_SECONDS:
+                    continue
+                _sleep(settings.LLM_SAME_MODEL_RETRY_WAIT_SECONDS)
             if not ignore_cooldowns and _is_cooling(model):
                 continue
             remaining: float | None = deadline.remaining_seconds()
@@ -62,18 +71,23 @@ def call_llm(
                 raise LLMChainUnavailableError(
                     f"{chain_name}: süre bütçesi yetmiyor ({remaining:.0f} sn kaldı, {timeout_seconds} sn gerekli)."
                 )
-            messages, input_tokens = _build_prompt(prompt, provider_of(model), built)
+            provider: str = provider_of(model)
+            messages, input_tokens = _build_prompt(prompt, provider, built)
             if not _reserve_request(model, input_tokens):
                 continue
             attempted = True
             started: float = deadline.now()
+            completion_limit: int = (
+                max_completion_tokens[provider] if isinstance(max_completion_tokens, dict) else max_completion_tokens
+            )
             try:
                 result: BaseModel = _try_model(
-                    chain_name, model, thinking, messages, response_model, max_completion_tokens,
+                    chain_name, model, thinking, messages, response_model, completion_limit,
                     temperature, timeout_seconds, thinking_allowance_tokens,
                 )
             except ModelCallError as error:
                 _record_failure(model, error.reason)
+                last_failed = model
                 logger.warning(f"LLM [{model}] başarısız ({error.reason}, {deadline.now() - started:.1f} sn): {error}")
                 continue
             return result, model
@@ -125,9 +139,19 @@ def _try_model(
 
 def _is_cooling(model: str) -> bool:
     """Model ya da sağlayıcısı şu an atlanıyor mu."""
+    return _cooling_seconds(model) > 0
+
+
+def _cooling_seconds(model: str) -> float:
+    """Modelin (ya da sağlayıcısının) soğumasının bitmesine kalan saniye; soğumada değilse 0."""
     with _lock:
         now: float = deadline.now()
-        return any(_cooling_until.get(key, 0.0) > now for key in (model, provider_of(model)))
+        return max(0.0, *(_cooling_until.get(key, 0.0) - now for key in (model, provider_of(model))))
+
+
+def _sleep(seconds: float) -> None:
+    """Aynı modelin yeniden denenmesinden önce bekler (testler sahte saatle değiştirir)."""
+    time.sleep(seconds)
 
 
 def _reserve_request(model: str, input_tokens: int) -> bool:

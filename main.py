@@ -26,9 +26,11 @@ from db.qdrant_db import init_qdrant
 from routers.body_limit import BodyTooLargeError, RequestBodyLimit
 from routers.chat_router import router as chat_router
 from routers.document_router import router as document_router
+from routers.legal_router import router as legal_router
 from routers.session_router import attach_session, get_ui_language
 from routers.session_router import router as session_router
 from services.chat.conversation_summary import shutdown_summaries
+from services.legal.analysis import fail_interrupted_analyses, shutdown_analyses
 from services.session.lifecycle import start_cleanup, stop_cleanup
 from services.sources.library import delete_orphan_pdfs, fail_interrupted_documents, start_discarding_points
 from services.sources.pipeline import shutdown_processing
@@ -56,6 +58,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     stale_ids: list[str] = fail_interrupted_documents()
     if stale_ids:
         logger.warning(f"{len(stale_ids)} belge 'işleniyor' durumunda kalmıştı, 'hata' yapıldı.")
+    if stale_analyses := fail_interrupted_analyses():
+        logger.warning(f"{stale_analyses} hukuk analizi 'işleniyor' durumunda kalmıştı, 'hata' yapıldı.")
     init_qdrant()
     if cleared := clear_audio_dir():
         logger.warning(f"Önceki çalışmadan kalan {cleared} geçici ses klasörü silindi.")
@@ -70,7 +74,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     stop_cleanup()
     shutdown_processing()
     shutdown_summaries()
-    logger.info("Sırada bekleyen belge ve sohbet özeti işleri iptal edildi.")
+    shutdown_analyses()
+    logger.info("Sırada bekleyen belge, sohbet özeti ve hukuk analizi işleri iptal edildi.")
 
 
 app = FastAPI(
@@ -110,6 +115,7 @@ def handle_body_too_large(request: Request, error: BodyTooLargeError) -> JSONRes
 
 app.include_router(document_router)
 app.include_router(chat_router)
+app.include_router(legal_router)
 app.include_router(session_router)
 # PDF.js dosya türleri: bazı sistemlerde .mjs düz metin sayılır ve tarayıcı modülü çalıştırmaz
 mimetypes.add_type("text/javascript", ".mjs")

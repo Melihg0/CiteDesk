@@ -15,6 +15,7 @@ def get_chat_list(session_id: str) -> list[ChatListItem]:
             chat_id=chat["chat_id"],
             title=chat["title"] or "",
             doc_ids=json.loads(chat["doc_ids_json"]),
+            mode=chat["mode"],
             updated_at=chat["updated_at"],
             message_count=chat["message_count"],
         )
@@ -35,6 +36,7 @@ def get_chat_history(chat_id: str, session_id: str, language: str) -> ChatHistor
     return ChatHistoryResponse(
         chat_id=chat_id,
         doc_ids=json.loads(chat["doc_ids_json"]),
+        mode=chat["mode"],
         messages=[
             ChatHistoryMessage(
                 role=message["role"],

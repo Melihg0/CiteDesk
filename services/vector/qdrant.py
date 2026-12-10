@@ -118,6 +118,37 @@ def read_one_point_per_collection() -> None:
             )
 
 
+def get_document_chunks(doc_id: str, collection_name: str) -> list[dict]:
+    """
+    Belgenin bütün chunk'larını ({"doc_id", "chunk_index", "page_number", "text", "timeline"}) Qdrant'tan
+    chunk_index sırasıyla döndürür (hukuk analizi belgenin tamamını okur). Vektörler okunmaz.
+    """
+    doc_filter = Filter(must=[FieldCondition(key="doc_id", match=MatchAny(any=[doc_id]))])
+    chunks: list[dict] = []
+    offset = None
+    with _translate_qdrant_errors():
+        while True:
+            points, offset = qdrant_client.scroll(
+                collection_name=collection_name, scroll_filter=doc_filter, limit=settings.QDRANT_SCROLL_PAGE_SIZE,
+                offset=offset, with_payload=True, with_vectors=False,
+            )
+            chunks += [_payload_chunk(point.payload) for point in points]
+            if offset is None:
+                break
+    return sorted(chunks, key=lambda chunk: chunk["chunk_index"])
+
+
+def _payload_chunk(payload: dict) -> dict:
+    """Qdrant noktasının payload'ını chunk sözlüğüne çevirir."""
+    return {
+        "doc_id": payload["doc_id"],
+        "chunk_index": payload.get("chunk_index"),
+        "page_number": payload["page_number"],
+        "text": payload["text"],
+        "timeline": payload.get("timeline"),
+    }
+
+
 # =====================================================================
 # 3. ADIM: SORU VEKTÖRÜNE EN YAKIN PARÇALARI QDRANT'TAN ÇEKME
 # =====================================================================
@@ -140,13 +171,4 @@ def search_similar_chunks_in_qdrant(
             ),
             limit =settings.TOP_K_CHUNKS
         )
-    results: list[dict] = []
-    for point in response.points:
-        results.append({
-            "doc_id": point.payload["doc_id"],
-            "page_number": point.payload["page_number"],
-            "text": point.payload["text"],
-            "timeline": point.payload.get("timeline"),
-            "score": point.score
-        })
-    return results
+    return [{**_payload_chunk(point.payload), "score": point.score} for point in response.points]

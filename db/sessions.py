@@ -44,10 +44,11 @@ def get_expired_session_ids(ttl_seconds: int) -> list[str]:
 
 def delete_session(session_id: str) -> None:
     """
-    Oturumun sohbetlerini (mesajlar zincirleme silinir) ve oturum kaydını tek işlemde siler.
+    Oturumun hukuk analizlerini, sohbetlerini (mesajlar zincirleme silinir) ve oturum kaydını tek işlemde siler.
     Oturumun belgesi kaldıysa yabancı anahtar hatası verir ve hiçbir şey silinmez.
     """
     with get_db_connection() as conn:
+        conn.execute("DELETE FROM legal_analyses WHERE session_id = ?", (session_id,))
         conn.execute("DELETE FROM chats WHERE session_id = ?", (session_id,))
         conn.execute("DELETE FROM sessions WHERE session_id = ?", (session_id,))
         conn.commit()

@@ -8,7 +8,7 @@ import re
 import time
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from typing import NamedTuple
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlencode, urlsplit, urlunsplit
 
 from core.config import settings
 from core.deadline import elapsed_seconds, require_time
@@ -16,7 +16,7 @@ from core.errors import ExternalServiceError, InvalidInputError, ServiceBusyErro
 from services.chat.quote_check import normalize_text
 from services.sources.web import WebPage, extract_page_text
 from services.sources.web_fetch import fetch_page, short_url
-from services.web_search.providers import SearchResult, search_web
+from services.web_search.providers import SearchResult, is_site_host, search_web
 
 logger = logging.getLogger(__name__)
 _STEM_CHARS: int = 5   # Türkçe ekler kelimeyi uzatır: kelimenin ilk 5 harfi eşleşmede yeterli sayılır
@@ -32,23 +32,30 @@ class WebResearch(NamedTuple):
     documents: list[dict]
 
 
-def research_web(web_query: str, question: str) -> WebResearch:
+def research_web(web_query: str, question: str, official_sites: tuple[str, ...] = ()) -> WebResearch:
     """
     web_query'yi arar, sonuçların hepsini paralel açar ve arama sırasına göre okunabilen ilk WEB_PAGES_TO_USE sayfadan
-    question ile en çok örtüşen parçayı seçer. İsteğe bağlı adımdır: istek 50 sn'yi geçtiyse ya da kalan süre arama,
-    sayfalar ve cevap modeli için yetmiyorsa ServiceBusyError; arama başarısızsa ya da hiçbir sayfa okunamadıysa WebSearchError.
+    question ile en çok örtüşen parçayı seçer. official_sites verilirse (Türkçe hukuk sorusu) önce yalnızca o sitelerde
+    aranır; okunabilir sayfa çıkmazsa genel arama yapılır ve her sayfa sitesinin resmi listede olup olmadığını "official"
+    alanında taşır (resmi olmayan kaynak arayüzde işaretlenir). İsteğe bağlı adımdır: istek 50 sn'yi geçtiyse ya da
+    kalan süre arama, sayfalar ve cevap modeli için yetmiyorsa ServiceBusyError; arama başarısızsa ya da hiçbir sayfa
+    okunamadıysa WebSearchError.
     """
     if elapsed_seconds() >= settings.CHAT_OPTIONAL_STEP_CUTOFF_SECONDS:
         raise ServiceBusyError("web araması atlandı: istek süresi doldu")
-    require_time(settings.WEB_SEARCH_TIMEOUT_SECONDS + 2 + settings.WEB_PAGES_WAIT_SECONDS + settings.LLM_TIMEOUT_SECONDS)
-    results: list[SearchResult] = search_web(web_query)[:settings.WEB_SEARCH_MAX_RESULTS]
-
-    require_time(settings.WEB_PAGES_WAIT_SECONDS + settings.LLM_TIMEOUT_SECONDS)
     words: set[str] = question_stems(f"{question} {web_query}")
+    opened: list[tuple[SearchResult, str, WebPage]] = []
+    if official_sites:
+        try:
+            opened = _search_and_open(web_query, official_sites, official_sites)
+        except WebSearchError as error:
+            logger.info(f"Resmi sitelerde arama sonuç vermedi, genel aramaya geçiliyor: {error}")
+    if not opened:
+        opened = _search_and_open(web_query, (), official_sites)
 
     chunks: list[dict] = []
     documents: list[dict] = []
-    for result, final_url, page in _open_pages(results):
+    for result, final_url, page in opened:
         doc_id: str = f"web:{len(chunks) + 1}"
         excerpt, section = pick_excerpt(page.parts, words, settings.WEB_EXCERPT_CHARS)
         chunks.append({
@@ -63,11 +70,55 @@ def research_web(web_query: str, question: str) -> WebResearch:
             "title": _clean_title(page.title or result.title or urlsplit(final_url).hostname or ""),
             "source_type": "web",
             "url": final_url,
+            **({"official": is_site_host(urlsplit(final_url).hostname or "", official_sites)} if official_sites else {}),
         })
     if not chunks:
         raise WebSearchError("sonuç sayfalarının hiçbiri okunamadı")
-    logger.info(f"Web araması: {len(results)} sayfa açıldı, {len(chunks)} sayfa kullanıldı")
+    logger.info(f"Web araması: {len(chunks)} sayfa kullanıldı")
     return WebResearch(chunks, documents)
+
+
+def _search_and_open(
+    web_query: str, sites: tuple[str, ...], official_sites: tuple[str, ...]
+) -> list[tuple[SearchResult, str, WebPage]]:
+    """
+    Aramayı (sites verilirse yalnızca o sitelerde) yapar ve sonuç sayfalarını açar. official_sites doluysa (hukuk)
+    mevzuat.gov.tr künye adresleri kanun metninin adresine çevrilir ve PDF sonuçları atlanır. Süre yetmezse ServiceBusyError.
+    """
+    require_time(settings.WEB_SEARCH_TIMEOUT_SECONDS + 2 + settings.WEB_PAGES_WAIT_SECONDS + settings.LLM_TIMEOUT_SECONDS)
+    results: list[SearchResult] = search_web(web_query, sites)[:settings.WEB_SEARCH_MAX_RESULTS]
+    if official_sites:
+        results = [
+            result._replace(url=legislation_text_url(result.url)) for result in results if not _is_pdf_url(result.url)
+        ]
+    require_time(settings.WEB_PAGES_WAIT_SECONDS + settings.LLM_TIMEOUT_SECONDS)
+    opened = _open_pages(results)
+    logger.info(f"Web araması: {len(results)} sayfa açıldı, {len(opened)} okunabildi")
+    return opened
+
+
+def legislation_text_url(url: str) -> str:
+    """
+    mevzuat.gov.tr'nin künye sayfası adresini (mevzuat?MevzuatNo=..&MevzuatTur=..&MevzuatTertip=..; yalnızca künye
+    içerir) kanunun tam metninin bulunduğu MevzuatFihristDetayIframe adresine çevirir; başka adresler olduğu gibi döner.
+    """
+    parts = urlsplit(url)
+    if not is_site_host(parts.hostname or "", ("mevzuat.gov.tr",)) or parts.path.rstrip("/").lower() != "/mevzuat":
+        return url
+    params: dict[str, list[str]] = parse_qs(parts.query)
+    values: dict[str, str] = {}
+    for name in ("MevzuatTur", "MevzuatNo", "MevzuatTertip"):
+        value: str = (params.get(name) or [""])[0]
+        if not value.isdigit():
+            return url
+        values[name] = value
+    return urlunsplit((parts.scheme, parts.netloc, "/anasayfa/MevzuatFihristDetayIframe", urlencode(values), ""))
+
+
+def _is_pdf_url(url: str) -> bool:
+    """Adres bir PDF dosyasını gösteriyor mu (yol .pdf ile bitiyor ya da mevzuat.gov.tr'nin PDF üreticisi)."""
+    path: str = urlsplit(url).path.lower()
+    return path.endswith(".pdf") or "/file/generatepdf" in path
 
 
 def _open_pages(results: list[SearchResult]) -> list[tuple[SearchResult, str, WebPage]]:

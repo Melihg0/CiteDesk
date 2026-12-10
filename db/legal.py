@@ -1,0 +1,82 @@
+"""legal_analyses tablosunun sorguları. Analiz, kendisiyle birlikte açılan hukuk sohbetine (chats.mode = 'legal') bağlıdır."""
+import json
+
+from core.config import settings
+from db.connection import get_db_connection
+
+
+def create_legal_chat(chat_id: str, session_id: str, doc_id: str, language: str) -> None:
+    """Hukuk sohbetini (mesajsız) ve 'processing' durumundaki analiz kaydını tek işlemde açar."""
+    with get_db_connection() as conn:
+        conn.execute(
+            "INSERT INTO chats (chat_id, session_id, doc_ids_json, mode) VALUES (?, ?, ?, 'legal')",
+            (chat_id, session_id, json.dumps([doc_id]))
+        )
+        conn.execute(
+            "INSERT INTO legal_analyses (chat_id, session_id, doc_id, status, language) VALUES (?, ?, ?, ?, ?)",
+            (chat_id, session_id, doc_id, settings.DOC_STATUS_PROCESSING, language)
+        )
+        conn.commit()
+
+
+def get_legal_analysis(chat_id: str, session_id: str) -> dict | None:
+    """Oturumun hukuk sohbetinin analiz kaydını döndürür; yoksa ya da başka oturumunsa None. result_json ham metindir."""
+    with get_db_connection() as conn:
+        row = conn.execute(
+            "SELECT chat_id, doc_id, status, language, partial, result_json, model, error_message "
+            "FROM legal_analyses WHERE chat_id = ? AND session_id = ?",
+            (chat_id, session_id)
+        ).fetchone()
+        return dict(row) if row else None
+
+
+def count_processing_analyses() -> int:
+    """Sırada bekleyen ya da çalışan analiz sayısı."""
+    with get_db_connection() as conn:
+        return conn.execute(
+            "SELECT COUNT(*) FROM legal_analyses WHERE status = ?", (settings.DOC_STATUS_PROCESSING,)
+        ).fetchone()[0]
+
+
+def finish_legal_analysis(chat_id: str, result: dict, partial: bool, model: str) -> bool:
+    """
+    Analizi 'ready' yapar ve sonucunu yazar. Kayıt artık 'processing' değilse (sohbet ya da belge silinmiş) hiçbir
+    şey yazmadan False döner.
+    """
+    with get_db_connection() as conn:
+        cursor = conn.execute(
+            "UPDATE legal_analyses SET status = ?, result_json = ?, partial = ?, model = ? WHERE chat_id = ? AND status = ?",
+            (settings.DOC_STATUS_READY, json.dumps(result, ensure_ascii=False), int(partial), model, chat_id,
+             settings.DOC_STATUS_PROCESSING)
+        )
+        conn.commit()
+        return cursor.rowcount > 0
+
+
+def fail_legal_analysis(chat_id: str, error_message: str) -> bool:
+    """Analizi 'failed' yapar (error_message saklama biçimindeki mesaj); kayıt 'processing' değilse False."""
+    with get_db_connection() as conn:
+        cursor = conn.execute(
+            "UPDATE legal_analyses SET status = ?, error_message = ? WHERE chat_id = ? AND status = ?",
+            (settings.DOC_STATUS_FAILED, error_message, chat_id, settings.DOC_STATUS_PROCESSING)
+        )
+        conn.commit()
+        return cursor.rowcount > 0
+
+
+def fail_stale_legal_analyses(error_message: str) -> int:
+    """Sunucu açılışında 'processing'de kalan analizleri 'failed' yapar; sayısını döndürür."""
+    with get_db_connection() as conn:
+        cursor = conn.execute(
+            "UPDATE legal_analyses SET status = ?, error_message = ? WHERE status = ?",
+            (settings.DOC_STATUS_FAILED, error_message, settings.DOC_STATUS_PROCESSING)
+        )
+        conn.commit()
+        return cursor.rowcount
+
+
+def delete_legal_analyses_for_document(doc_id: str) -> None:
+    """Belgenin bütün analizlerini siler (hukuk sohbetleri kalır, belgesiz sohbet gibi)."""
+    with get_db_connection() as conn:
+        conn.execute("DELETE FROM legal_analyses WHERE doc_id = ?", (doc_id,))
+        conn.commit()

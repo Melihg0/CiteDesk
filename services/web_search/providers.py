@@ -37,19 +37,21 @@ class SearchResult(NamedTuple):
     snippet: str
 
 
-def search_web(query: str) -> list[SearchResult]:
+def search_web(query: str, sites: tuple[str, ...] = ()) -> list[SearchResult]:
     """
     Sorguyu önce ddgs'te arar; hata ya da boş sonuçta ve TAVILY_API_KEY varsa Tavily'de. Yinelenen adresleri,
-    http(s) olmayanları ve YouTube adreslerini (sayfa metni yok) atar. İki sağlayıcı da sonuç vermezse WebSearchError.
+    http(s) olmayanları ve YouTube adreslerini (sayfa metni yok) atar. sites verilirse arama yalnızca o sitelerde
+    yapılır (ddgs'te "site:" ile, Tavily'de include_domains ile) ve başka sitelerden gelen sonuçlar atılır.
+    İki sağlayıcı da sonuç vermezse WebSearchError.
     """
-    providers: list[tuple[str, Callable[[str], list[SearchResult]]]] = [("ddgs", _search_ddgs)]
+    providers: list[tuple[str, Callable[[str, tuple[str, ...]], list[SearchResult]]]] = [("ddgs", _search_ddgs)]
     if settings.TAVILY_API_KEY:
         providers.append(("Tavily", _search_tavily))
 
     last_error: WebSearchError | None = None
     for name, provider in providers:
         try:
-            results: list[SearchResult] = _clean_results(_run_with_timeout(provider, query))
+            results: list[SearchResult] = _clean_results(_run_with_timeout(provider, query, sites), sites)
         except WebSearchError as error:
             last_error = error
             logger.warning(f"Web araması: {name} başarısız: {error}")
@@ -61,22 +63,26 @@ def search_web(query: str) -> list[SearchResult]:
     raise last_error or WebSearchError("sağlayıcılar sonuç vermedi")
 
 
-def _run_with_timeout(provider: Callable[[str], list[SearchResult]], query: str) -> list[SearchResult]:
+def _run_with_timeout(
+    provider: Callable[[str, tuple[str, ...]], list[SearchResult]], query: str, sites: tuple[str, ...]
+) -> list[SearchResult]:
     """Sağlayıcı fonksiyonunu ayrı iş parçacığında, süre sınırıyla çalıştırır; süre dolarsa iş parçacığı bırakılır."""
     executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="web-search")
     try:
-        return executor.submit(provider, query).result(timeout=settings.WEB_SEARCH_TIMEOUT_SECONDS + 2)
+        return executor.submit(provider, query, sites).result(timeout=settings.WEB_SEARCH_TIMEOUT_SECONDS + 2)
     except FutureTimeoutError:
         raise WebSearchError("arama süre sınırını aştı") from None
     finally:
         executor.shutdown(wait=False, cancel_futures=True)
 
 
-def _search_ddgs(query: str) -> list[SearchResult]:
+def _search_ddgs(query: str, sites: tuple[str, ...]) -> list[SearchResult]:
     """
-    ddgs ile metin araması yapar. ddgs aralıklı olarak "sonuç yok" hatası verdiği için hata alınırsa
-    WEB_SEARCH_DDGS_ATTEMPTS kez denenir; hepsi başarısızsa WebSearchError olur.
+    ddgs ile metin araması yapar; sites verilirse sorgunun önüne "site:a OR site:b" eklenir. ddgs aralıklı olarak
+    "sonuç yok" hatası verdiği için hata alınırsa WEB_SEARCH_DDGS_ATTEMPTS kez denenir; hepsi başarısızsa WebSearchError olur.
     """
+    if sites:
+        query = " OR ".join(f"site:{site}" for site in sites) + f" {query}"
     for attempt in range(settings.WEB_SEARCH_DDGS_ATTEMPTS):
         try:
             items: list[dict] = DDGS(timeout=settings.WEB_SEARCH_TIMEOUT_SECONDS).text(
@@ -93,14 +99,15 @@ def _search_ddgs(query: str) -> list[SearchResult]:
     raise WebSearchError("ddgs: deneme sayısı sıfır")
 
 
-def _search_tavily(query: str) -> list[SearchResult]:
-    """Tavily ile temel (1 kredi) arama yapar; kütüphane hatası WebSearchError olur."""
+def _search_tavily(query: str, sites: tuple[str, ...]) -> list[SearchResult]:
+    """Tavily ile temel (1 kredi) arama yapar; sites verilirse include_domains ile. Kütüphane hatası WebSearchError olur."""
     try:
         reply: dict = TavilyClient(api_key=settings.TAVILY_API_KEY).search(
             query,
             search_depth="basic",
             max_results=settings.WEB_SEARCH_MAX_RESULTS,
             timeout=settings.WEB_SEARCH_TIMEOUT_SECONDS,
+            **({"include_domains": list(sites)} if sites else {}),
         )
     except _TAVILY_ERRORS as error:
         raise WebSearchError(f"Tavily: {type(error).__name__}") from error
@@ -110,13 +117,24 @@ def _search_tavily(query: str) -> list[SearchResult]:
     ]
 
 
-def _clean_results(results: list[SearchResult]) -> list[SearchResult]:
-    """http(s) olmayan, YouTube'a giden ve yinelenen adresleri atar; sırayı korur."""
+def is_site_host(host: str, sites: tuple[str, ...]) -> bool:
+    """Adresin sunucu adı sites'tan biri ya da onun alt alanı mı (ör. www.mevzuat.gov.tr -> mevzuat.gov.tr)."""
+    host = host.lower().rstrip(".")
+    return any(host == site or host.endswith(f".{site}") for site in sites)
+
+
+def _clean_results(results: list[SearchResult], sites: tuple[str, ...] = ()) -> list[SearchResult]:
+    """
+    http(s) olmayan, YouTube'a giden ve yinelenen adresleri atar; sites verilirse o sitelerin dışındakileri de atar.
+    Sırayı korur.
+    """
     cleaned: list[SearchResult] = []
     seen: set[str] = set()
     for result in results:
         parts = urlsplit(result.url)
         if parts.scheme not in ("http", "https") or (parts.hostname or "") in settings.YOUTUBE_ALLOWED_HOSTS:
+            continue
+        if sites and not is_site_host(parts.hostname or "", sites):
             continue
         key: str = result.url.split("#")[0]
         if key in seen:

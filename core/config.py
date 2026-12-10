@@ -111,10 +111,22 @@ class Settings:
             ("openai/gpt-oss-20b", "low"),
             ("gemini-3.1-flash-lite", "minimal"),
         ],
+        # Hukuk analizi (arka plan): 3.5-flash-lite en yüksek düşünmeyle 3 denemeye kadar (aralarında
+        # LLM_SAME_MODEL_RETRY_WAIT_SECONDS), sonra Groq'ta belgenin bir kısmıyla. 3.1-flash-lite deneme betiğinde
+        # 6 denemenin 6'sında 503 verdi, zincire alınmadı
+        "legal": [
+            ("gemini-3.5-flash-lite", "high"),
+            ("gemini-3.5-flash-lite", "high"),
+            ("gemini-3.5-flash-lite", "high"),
+            ("openai/gpt-oss-120b", "low"),
+        ],
     }
     LLM_TIMEOUT_SECONDS: int = 20              # Kullanıcının beklediği işte tek model denemesi
     LLM_BACKGROUND_TIMEOUT_SECONDS: int = 10   # Arka plan işinde tek deneme (Gemini 10 sn'den kısasını kabul etmiyor)
     LLM_COOLDOWN_SECONDS: int = 60             # Hata veren model (ya da bağlanılamayan sağlayıcı) bu kadar atlanır
+    # Zincirde aynı model birden çok kez yazılıysa (hukuk analizi) başarısız denemeden sonra bu kadar beklenir;
+    # soğumayla aynı süre: beklenince 60 sn'lik soğuma biter, uzun soğumadaki model beklenmeden atlanır
+    LLM_SAME_MODEL_RETRY_WAIT_SECONDS: int = 60
     LLM_LONG_COOLDOWN_SECONDS: int = 60 * 60   # Günlük hakkı bitmiş sayılan model bu kadar atlanır
     # Model arada hiç cevap vermeden art arda bu kadar yoğunluk hatası verirse günlük hakkı bitmiş sayılır
     LLM_OVERLOAD_STREAK_LIMIT: int = 3
@@ -162,7 +174,8 @@ class Settings:
     WEB_MAX_URL_CHARS: int = 2000
     WEB_MAX_TEXT_CHARS: int = 300_000             # çıkarılan metin üst sınırı (~110 chunk, 100 sayfalık PDF'e denk)
     WEB_MIN_TEXT_CHARS: int = 200                 # bundan az metin çıkarsa sayfa JavaScript ile oluşuyor sayılır
-    WEB_USER_AGENT: str = "Mozilla/5.0 (compatible; CiteDeskBot/1.0; +https://citedesk.dev)"
+    # Kimlikte "Bot" geçmez: mevzuat.gov.tr "Bot" geçen isteğe cevap vermiyor; ad ve adres görünür kalır
+    WEB_USER_AGENT: str = "Mozilla/5.0 (compatible; CiteDesk/1.0; +https://citedesk.dev)"
     # is_global'in yanlışlıkla genel saydığı ama sunucudan erişilebilen aralıklar: Azure sanal ağ servisi, NAT64
     WEB_BLOCKED_NETWORKS: tuple[str, ...] = ("168.63.129.16/32", "64:ff9b::/96", "64:ff9b:1::/48")
     WEB_BLOCKED_HOST_SUFFIXES: tuple[str, ...] = (".localhost", ".local", ".internal", ".localdomain", ".home.arpa")
@@ -215,6 +228,7 @@ class Settings:
     EMBED_QUERY_DAILY_RESERVE: int = 80     # Her Gemini modelinin günlük hakkından sohbet sorgularına ayrılan metin sayısı
     TOP_K_CHUNKS: int = 4          # Soru sorulduğunda Qdrant'tan çekilecek en alakalı parça sayısı
     QDRANT_UPSERT_BATCH_SIZE: int = 64  # Tek upsert isteğinde gönderilen en fazla nokta
+    QDRANT_SCROLL_PAGE_SIZE: int = 128  # Belgenin bütün chunk'ları okunurken tek istekte gelen en fazla nokta
 
     # Sohbet isteğinin süre bütçesi (Cloudflare 100 saniyede cevap gelmezse 524 döndürür). Her dış çağrı,
     # kendi zaman aşımı kadar süre kalmadıysa başlatılmaz ve istek 429 alır
@@ -243,6 +257,37 @@ class Settings:
     RAG_CHAT_MAX_INPUT_TOKENS: dict[str, int] = {"gemini": 5200, "groq": 5200}
     RAG_CHAT_MAX_CHUNKS: dict[str, int] = {"gemini": 4, "groq": 4}
     RAG_CHAT_MAX_COMPLETION_TOKENS: int = 1800  # Cevap üst sınırı (düşünme dahil)
+
+    # Hukuk analizi (services/legal/): Gemini'ye belgenin tamamı, Groq yedeğine belgenin bir kısmı gider. Arka planda,
+    # kendi tek işlik sırasında; her analiz bir soru hakkı harcar
+    LEGAL_SOURCE_TYPES: tuple[str, ...] = ("pdf", "web")
+    # Hukuk sohbetinde Türkçe sorunun web araması önce bu resmi sitelerde yapılır; okunabilir sonuç yoksa genel arama
+    LEGAL_OFFICIAL_SITES: tuple[str, ...] = ("mevzuat.gov.tr", "resmigazete.gov.tr")
+    LEGAL_MAX_PENDING_ANALYSES: int = 10           # sırada bekleyen + çalışan analiz; dolunca yeni analiz 429
+    LEGAL_TEMPERATURE: float = 0.2                 # yalnızca Groq'a gönderilir
+    # Deneme betiği (5 sözleşme + 1 web sayfası, gemini-3.5-flash-lite "high"): 12,6–22,6 sn, düşünme 3.765–8.162,
+    # cevap en çok ~1.200 token. Deneme süresi en uzun ölçümün ~2,5 katı, düşünme payı en yüksek ölçümün ~1,5 katı
+    LEGAL_TIMEOUT_SECONDS: int = 60
+    LEGAL_GEMINI_MAX_COMPLETION_TOKENS: int = 4000
+    LEGAL_GEMINI_THINKING_ALLOWANCE_TOKENS: int = 12000
+    LEGAL_MAX_PARTIES: int = 3
+    LEGAL_MAX_KEY_CLAUSES: int = 5
+    LEGAL_MAX_RED_FLAGS: int = 4
+    LEGAL_MAX_NEGOTIABLE_TERMS: int = 3
+    LEGAL_RISK_MEDIUM_FROM: int = 40               # risk skoru renkleri: 0–39 yeşil, 40–69 turuncu, 70+ kırmızı
+    LEGAL_RISK_HIGH_FROM: int = 70
+    # Hukuk sohbetine giden analizin kısa hali (taraflar, bayraklar, kilit madde başlıkları); kırpılmaz, sabit kısım
+    LEGAL_BRIEF_MAX_TOKENS: int = 300
+    LEGAL_BRIEF_LINE_MAX_CHARS: int = 160
+    # Groq yedeği: belge parçaları + prompt + şema + cevap 7.000'i aşmaz. Ölçüm: Groq girişi tahminimizden ~440 fazla
+    # sayıyor (şema); 3.500 tokenlık parçayla giriş 4.812, cevaplar 1.495–1.808
+    LEGAL_GROQ_CHUNK_TOKENS: int = 3400            # Groq yedeğinde belge parçalarına ayrılan kısım
+    LEGAL_GROQ_MAX_COMPLETION_TOKENS: int = 2100   # Groq'ta analiz cevabı (düşünme dahil)
+    # Groq yedeğinde ilk/son chunk'tan sonra eklenen parçaları bulan arama; belgenin diline göre (summary_language)
+    LEGAL_RISK_QUERIES: dict[str, str] = {
+        "Turkish": "cezai şart, fesih, tazminat, sorumluluk, yükümlülük, yetkili mahkeme, süre, ödeme, gecikme",
+        "English": "penalty, termination, indemnification, liability, obligations, governing law, jurisdiction, term, payment",
+    }
 
     # "Daha basit anlat" (services/chat/simplify.py): önceki cevap ve kanıt chunk'ları
     SIMPLIFY_TEMPERATURE: float = 0.3

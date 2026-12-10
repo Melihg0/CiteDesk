@@ -36,9 +36,17 @@ MESSAGES: dict[str, dict[str, str]] = {
         "en": "You have used your {limit} questions for 24 hours. Try again in about {hours} h.",
     },
     # Sohbet
-    "legal_mode_unavailable": {
-        "tr": "Hukuk modu henüz hazır değil.",
-        "en": "Legal mode is not available yet.",
+    "legal_chat_requires_analysis": {
+        "tr": "Hukuk sohbeti bir belge analiziyle başlar; önce analizi başlatın.",
+        "en": "A legal chat starts with a document analysis; start the analysis first.",
+    },
+    "chat_mode_mismatch": {
+        "tr": "Bu sohbet başka bir modda açıldı; sohbetin modu değiştirilemez.",
+        "en": "This chat was opened in another mode; a chat's mode cannot be changed.",
+    },
+    "legal_chat_document_fixed": {
+        "tr": "Hukuk sohbeti yalnızca analiz edilen belgeyle sürer.",
+        "en": "A legal chat continues only with the analysed document.",
     },
     "message_empty": {
         "tr": "Mesaj boş olamaz.",
@@ -222,6 +230,31 @@ MESSAGES: dict[str, dict[str, str]] = {
     "web_too_much_text": {
         "tr": "Sayfadaki metin çok uzun (en fazla {limit} karakter).",
         "en": "The page contains too much text (at most {limit} characters).",
+    },
+    # Hukuk analizi
+    "legal_source_unsupported": {
+        "tr": "Hukuk analizi yalnızca PDF ve web sayfası için yapılabilir.",
+        "en": "Legal analysis is available only for PDFs and web pages.",
+    },
+    "legal_queue_full": {
+        "tr": "Şu an çok sayıda analiz sırada bekliyor, lütfen biraz sonra tekrar deneyin.",
+        "en": "Too many analyses are waiting right now, please try again a little later.",
+    },
+    "legal_analysis_not_found": {
+        "tr": "Bu sohbetin analizi bulunamadı.",
+        "en": "No analysis was found for this chat.",
+    },
+    "legal_analysis_unavailable": {
+        "tr": "Yapay zeka servisi şu an analizi yapamadı. Yeni bir hukuk sohbetiyle tekrar deneyebilirsiniz.",
+        "en": "The AI service could not run the analysis right now. You can try again with a new legal chat.",
+    },
+    "legal_analysis_failed": {
+        "tr": "Analiz sırasında beklenmeyen bir hata oluştu. Yeni bir hukuk sohbetiyle tekrar deneyebilirsiniz.",
+        "en": "An unexpected error occurred during the analysis. You can try again with a new legal chat.",
+    },
+    "legal_analysis_interrupted": {
+        "tr": "Sunucu yeniden başladığı için analiz tamamlanamadı. Yeni bir hukuk sohbetiyle tekrar deneyebilirsiniz.",
+        "en": "The analysis could not finish because the server restarted. You can try again with a new legal chat.",
     },
     # Arka plan yüklemesi (belgenin hata mesajı)
     "embedding_quota_daily": {

@@ -21,7 +21,7 @@ def get_chat(chat_id: str, session_id: str) -> dict | None:
 
 def list_chats(session_id: str, limit: int) -> list[dict]:
     """
-    Oturumun sohbetlerini son etkinliğe göre en yeni üstte döndürür. Her öğe: chat_id, doc_ids_json (ham metin),
+    Oturumun sohbetlerini son etkinliğe göre en yeni üstte döndürür. Her öğe: chat_id, doc_ids_json (ham metin), mode,
     updated_at, title (sohbetin ilk kullanıcı mesajı) ve message_count.
     """
     with get_db_connection() as conn:
@@ -30,6 +30,7 @@ def list_chats(session_id: str, limit: int) -> list[dict]:
             SELECT
                 c.chat_id,
                 c.doc_ids_json,
+                c.mode,
                 c.updated_at,
                 (SELECT m.content FROM chat_messages m
                  WHERE m.chat_id = c.chat_id AND m.role = 'user' ORDER BY m.id LIMIT 1) AS title,
@@ -80,9 +81,14 @@ def save_chat_exchange(
 
 
 def delete_chat_record(chat_id: str, session_id: str) -> bool:
-    """Oturumun sohbetini mesajlarıyla siler. Sohbet yoksa ya da başka oturumunsa False döner."""
+    """
+    Oturumun sohbetini mesajları ve (hukuk sohbetiyse) analiziyle tek işlemde siler. Sohbet yoksa ya da başka
+    oturumunsa False döner.
+    """
     with get_db_connection() as conn:
         cursor = conn.execute("DELETE FROM chats WHERE chat_id = ? AND session_id = ?", (chat_id, session_id))
+        if cursor.rowcount:
+            conn.execute("DELETE FROM legal_analyses WHERE chat_id = ?", (chat_id,))
         conn.commit()
         return cursor.rowcount > 0
 

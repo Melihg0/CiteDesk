@@ -151,6 +151,56 @@ class SummaryTranslation(BaseModel):
     )
 
 
+class LegalParty(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(..., description="Party name as written in the document, without address or defined-term phrases.")
+    role: str = Field(..., description="The party's role in the document, in the requested language.")
+
+
+class LegalKeyClause(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    # Alan sırası önemli: model önce alıntıyı kopyalar, açıklamayı ona dayandırır
+    quote: str = Field(..., description="Verbatim sentence copied from the DOCUMENT, never translated.")
+    title: str = Field(..., description="A few words naming the clause, in the requested language.")
+    explanation: str = Field(..., description="One sentence on what the clause means in practice, in the requested language.")
+
+
+class LegalRedFlag(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    quote: str = Field(..., description="Verbatim sentence copied from the DOCUMENT, never translated.")
+    title: str = Field(..., description="A few words naming the risk, in the requested language.")
+    severity: Literal["high", "medium", "low"]
+    against_party: str = Field(..., description="Name of the party the clause works against, exactly as in parties.")
+    explanation: str = Field(..., description="One or two sentences on the risk for that party, in the requested language.")
+
+
+class LegalNegotiableTerm(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    quote: str = Field(..., description="The current wording, copied verbatim from the DOCUMENT, never translated.")
+    suggested_change: str = Field(..., description="A concrete alternative the party could ask for, in the requested language.")
+
+
+class LegalAnalysis(BaseModel):
+    """
+    Hukuk analizi modelinin cevabı. Adet sınırları (taraf 2–3, kilit madde 3–5, bayrak 2–4, şart 1–3) ve risk
+    skorunun 0–100 aralığı şemada değil prompt'ta ve kodda: Groq'un strict JSON modunda doğrulanmamış anahtarlar eklenmez.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    # Alan sırası önemli: model önce belgeyi tanımlar, kilit maddeleri bulur, sonra riskleri ve skoru yazar
+    parties: list[LegalParty]
+    summary: str = Field(..., description="Three to five sentences describing the document, in the requested language.")
+    key_clauses: list[LegalKeyClause]
+    red_flags: list[LegalRedFlag]
+    negotiable_terms: list[LegalNegotiableTerm]
+    risk_score: int = Field(..., description="0 to 100: how one-sided and risky the document is overall.")
+
+
 class SourceQuote(BaseModel):
     doc_id: str
     source_title: str
@@ -159,6 +209,7 @@ class SourceQuote(BaseModel):
     quote: str
     match_text: str = ""  # chunk'ta eşleşen özgün metin (PDF içi arama); bulanık eşleşmede alıntıdan farklıdır
     url: str = ""  # yalnızca web araması sonuçlarında: kaynak sayfanın adresi (doc_id boştur)
+    unofficial: bool = False  # hukuk sohbetinde Türkçe sorunun web sonucu resmi mevzuat sitelerinden değilse
 
 
 class ChatResponse(BaseModel):
@@ -175,8 +226,9 @@ class ChatResponse(BaseModel):
 
 class ChatListItem(BaseModel):
     chat_id: str
-    title: str          # sohbetin ilk kullanıcı mesajı
+    title: str          # sohbetin ilk kullanıcı mesajı (henüz soru sorulmamış hukuk sohbetinde boş)
     doc_ids: list[str]
+    mode: Literal["general", "legal"] = "general"
     updated_at: str     # SQLite CURRENT_TIMESTAMP (UTC), ör. "2026-11-29 10:09:45"
     message_count: int
 
@@ -195,7 +247,66 @@ class ChatHistoryMessage(BaseModel):
 class ChatHistoryResponse(BaseModel):
     chat_id: str
     doc_ids: list[str]
+    mode: Literal["general", "legal"] = "general"
     messages: list[ChatHistoryMessage]
+
+
+class LegalAnalysisRequest(BaseModel):
+    doc_id: str
+    # Analizin dili; boşsa arayüz dili. Arayüz dili sonradan değişse de analiz yeniden üretilmez
+    language: Optional[Literal["tr", "en"]] = None
+
+
+class LegalAnalysisStarted(BaseModel):
+    chat_id: str        # analizle birlikte açılan hukuk sohbeti
+    doc_id: str
+    status: Literal["processing"]
+
+
+class LegalSourceRef(BaseModel):
+    """Analiz maddesinin belgedeki dayanağı: alıntı doğrulandıysa konumu (sayfa / bölüm) ve belgede eşleşen metin."""
+
+    quote: str
+    verified: bool
+    location: Optional[int] = None
+    match_text: str = ""
+
+
+class LegalKeyClauseView(LegalSourceRef):
+    title: str
+    explanation: str
+
+
+class LegalRedFlagView(LegalSourceRef):
+    title: str
+    severity: Literal["high", "medium", "low"]
+    against_party: str
+    explanation: str
+
+
+class LegalNegotiableTermView(LegalSourceRef):
+    suggested_change: str
+
+
+class LegalAnalysisView(BaseModel):
+    """Kullanıcıya giden analiz. Risk skoru sayı olarak gitmez: yalnızca renk düzeyi (risk_level)."""
+
+    parties: list[LegalParty]
+    summary: str
+    risk_level: Literal["low", "medium", "high"]
+    key_clauses: list[LegalKeyClauseView]
+    red_flags: list[LegalRedFlagView]          # önem derecesine göre sıralı
+    negotiable_terms: list[LegalNegotiableTermView]
+
+
+class LegalAnalysisResponse(BaseModel):
+    chat_id: str
+    doc_id: str
+    status: Literal["processing", "ready", "failed"]
+    language: Literal["tr", "en"]               # analizin yazıldığı dil
+    partial: bool                               # Groq yedeğiyle belgenin yalnızca bir kısmına bakıldı
+    error_message: Optional[str] = None
+    analysis: Optional[LegalAnalysisView] = None
 
 
 class QuotaInfo(BaseModel):

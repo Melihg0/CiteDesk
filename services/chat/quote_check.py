@@ -131,6 +131,7 @@ def check_quotes(
                     "quote": quote,
                     "match_text": get_matched_text(source_text, start, start + size, whole_words=not exact),
                     "url": doc_info.get("url", ""),
+                    "unofficial": doc_info.get("official") is False,
                     "chunk_text": chunk["text"],
                 })
                 seen.add(quote_normalized)

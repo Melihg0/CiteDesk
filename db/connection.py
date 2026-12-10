@@ -92,7 +92,23 @@ def init_sqlite() -> None:
                 PRIMARY KEY (model_name, usage_date)
             )
         """)
+        # Hukuk analizi hukuk sohbetine bağlıdır; zincirleme silme yok: sohbet, oturum ve belge silme yolları siler
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS legal_analyses (
+                chat_id TEXT PRIMARY KEY,
+                session_id TEXT NOT NULL,
+                doc_id TEXT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'processing',
+                language TEXT NOT NULL,
+                partial INTEGER,
+                result_json TEXT,
+                model TEXT,
+                error_message TEXT,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            )
+        """)
         conn.execute("CREATE INDEX IF NOT EXISTS idx_documents_session ON documents (session_id)")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_legal_analyses_doc ON legal_analyses (doc_id)")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_chats_session ON chats (session_id)")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_chat_messages_chat ON chat_messages (chat_id)")
         conn.commit()

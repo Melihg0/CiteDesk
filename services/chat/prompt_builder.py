@@ -8,14 +8,19 @@ from services.llm.budget import count_prompt_tokens
 logger = logging.getLogger(__name__)
 
 
-def build_chat_messages(system_prompt: str, context: str, user_message: str, memory: str = "") -> list[dict]:
+def build_chat_messages(
+    system_prompt: str, context: str, user_message: str, memory: str = "", fixed_block: str = ""
+) -> list[dict]:
     """
-    System prompt, kaynak chunk bağlamı, kullanıcı sorusu ve (varsa) sohbet hafızasını alır;
-    rol etiketli messages listesini döndürür. Hafıza kaynak chunk'ların önüne konur.
+    System prompt, kaynak chunk bağlamı, kullanıcı sorusu, (varsa) sohbet hafızası ve (varsa) sabit blok (hukuk
+    sohbetinde analizin kısa hali) alır; rol etiketli messages listesini döndürür. Sabit blok en başa, hafıza kaynak
+    chunk'ların önüne konur.
     """
     user_content: str = f"SOURCE CHUNKS:\n{context}\n\nQUESTION:\n{user_message}"
     if memory:
         user_content = f"{memory}\n\n{user_content}"
+    if fixed_block:
+        user_content = f"{fixed_block}\n\n{user_content}"
 
     return [
         {"role": "system", "content": system_prompt},
@@ -33,14 +38,15 @@ def fit_chat_prompt(
     *,
     provider: str,
     extra_chunks: list[dict] | None = None,
+    fixed_block: str = "",
 ) -> tuple[list[dict], list[dict]]:
     """
     Sohbet isteğini provider'ın ("gemini" / "groq") bütçesine sığdırarak kurar. Önce belge chunk'ları
     sağlayıcının chunk sınırına (RAG_CHAT_MAX_CHUNKS) indirilir; extra_chunks (web parçaları) bu sınıra sayılmaz
     ve belge chunk'larının arkasına eklenir. Giriş bütçesi (RAG_CHAT_MAX_INPUT_TOKENS) aşılırsa sırayla: hafızadaki
     mesajlar en eskiden atılır (son CHAT_MEMORY_MIN_MESSAGES kalır), kalanlar kısaltılır, eski konuşma
-    özeti (summary_block) atılır, en son en düşük sıradaki chunk atılır. Mesajları ve modele giden
-    chunk'ları döndürür; alıntılar yalnızca bu chunk'larda doğrulanmalıdır.
+    özeti (summary_block) atılır, en son en düşük sıradaki chunk atılır. fixed_block (hukuk sohbetinde analizin kısa
+    hali) hiç kırpılmaz. Mesajları ve modele giden chunk'ları döndürür; alıntılar yalnızca bu chunk'larda doğrulanmalıdır.
     """
     chunks = chunks[:settings.RAG_CHAT_MAX_CHUNKS[provider]] + (extra_chunks or [])
     budget: int = settings.RAG_CHAT_MAX_INPUT_TOKENS[provider]
@@ -52,7 +58,7 @@ def fit_chat_prompt(
             part for part in (summary_block, format_chat_memory(history, message_chars)) if part
         )
         messages: list[dict] = build_chat_messages(
-            system_prompt, format_retrieved_chunks(chunks, documents), question, memory
+            system_prompt, format_retrieved_chunks(chunks, documents), question, memory, fixed_block
         )
         tokens: int = count_prompt_tokens(messages)
         if tokens <= budget:

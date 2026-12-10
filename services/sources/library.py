@@ -6,6 +6,7 @@ import threading
 from core.config import settings
 from core.errors import ConflictError, NotFoundError
 from core.messages import decode_message, encode_message
+from db.legal import delete_legal_analyses_for_document
 from db.documents import (
     delete_document_record,
     fail_stale_processing_documents,
@@ -79,11 +80,12 @@ def delete_document(doc_id: str, session_id: str) -> None:
 
 def remove_document(document: dict) -> None:
     """
-    Belgenin verisini Qdrant noktaları, PDF dosyası, SQLite kaydı sırasıyla siler. Bir adım hata verirse
-    sonrakiler çalışmaz; kayıt durduğu için silme yeniden denenebilir.
+    Belgenin verisini Qdrant noktaları, PDF dosyası, hukuk analizleri, SQLite kaydı sırasıyla siler. Bir adım hata
+    verirse sonrakiler çalışmaz; kayıt durduğu için silme yeniden denenebilir.
     """
     delete_document_points(document["doc_id"], document["qdrant_collection"])
     remove_pdf(document["doc_id"])   # başarısız belgede dosya zaten silinmiştir
+    delete_legal_analyses_for_document(document["doc_id"])
     delete_document_record(document["doc_id"])
 
 
