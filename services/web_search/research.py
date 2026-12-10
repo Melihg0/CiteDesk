@@ -14,7 +14,7 @@ from core.config import settings
 from core.deadline import elapsed_seconds, require_time
 from core.errors import ExternalServiceError, InvalidInputError, ServiceBusyError, WebSearchError
 from services.chat.quote_check import normalize_text
-from services.sources.web import WebPage, extract_page_text
+from services.sources.web import WebPage, cut_at_element_limit, extract_page_text
 from services.sources.web_fetch import fetch_page, short_url
 from services.web_search.providers import SearchResult, is_site_host, search_web
 
@@ -171,7 +171,7 @@ def _read_page(result: SearchResult) -> tuple[str, WebPage] | None:
     """
     try:
         fetched = fetch_page(result.url, settings.WEB_PAGE_FETCH_TIMEOUT_SECONDS)
-        page: WebPage = extract_page_text(fetched.html, fetched.final_url, precise=True)
+        page: WebPage = extract_page_text(cut_at_element_limit(fetched.html), fetched.final_url, precise=True)
     except (InvalidInputError, ExternalServiceError) as error:
         logger.info(f"Web sayfası atlandı ({short_url(result.url)}): {type(error).__name__} {error.message_key}")
         return None

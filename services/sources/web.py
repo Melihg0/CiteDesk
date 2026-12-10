@@ -110,6 +110,19 @@ def extract_page_text(html: bytes, url: str, precise: bool = False) -> WebPage:
     return WebPage(url, title, _number_sections(_body_lines(document.body)))
 
 
+def cut_at_element_limit(html: bytes) -> bytes:
+    """
+    trafilatura'nın süresi HTML'deki öğe sayısıyla doğrusal artar (~60 µs/öğe; 1,3 milyon <br> 80 sn). HTML'i
+    WEB_MAX_HTML_TAGS'ıncı '<'dan sonraki '<'dan önce keser; sınırı aşmıyorsa olduğu gibi döndürür.
+    """
+    if html.count(b"<") <= settings.WEB_MAX_HTML_TAGS:
+        return html
+    position: int = -1
+    for _ in range(settings.WEB_MAX_HTML_TAGS + 1):
+        position = html.find(b"<", position + 1)
+    return html[:position]
+
+
 def chunk_web_parts(parts: list[dict]) -> list[dict]:
     """
     Satırları chunk'lar (chunk_timed_lines: satır sınırında, örtüşmeli, her chunk'a bölüm çizelgesi yazar).
@@ -126,9 +139,12 @@ def chunk_web_parts(parts: list[dict]) -> list[dict]:
 def extract_web(location: str) -> ExtractedSource:
     """
     Arka plan işi: adresteki sayfayı getirir ve metnini çıkarır. Metin WEB_MIN_TEXT_CHARS'tan kısaysa
-    (JavaScript sayfası, boş sayfa) "web_no_text", WEB_MAX_TEXT_CHARS'tan uzunsa "web_too_much_text" olur.
+    (JavaScript sayfası, boş sayfa) "web_no_text", WEB_MAX_TEXT_CHARS'tan uzunsa "web_too_much_text", HTML'de
+    WEB_MAX_HTML_TAGS'tan çok öğe varsa "web_too_complex" olur.
     """
     page = fetch_page(location)
+    if page.html.count(b"<") > settings.WEB_MAX_HTML_TAGS:  # yüklenen sayfa kesilmez, reddedilir
+        raise InvalidInputError("web_too_complex")
     web_page: WebPage = extract_page_text(page.html, page.final_url)
     length: int = sum(len(part["text"]) for part in web_page.parts)
     if length < settings.WEB_MIN_TEXT_CHARS:

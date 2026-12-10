@@ -182,6 +182,9 @@ class Settings:
     WEB_MAX_URL_CHARS: int = 2000
     WEB_MAX_TEXT_CHARS: int = 300_000             # çıkarılan metin üst sınırı (~110 chunk, 100 sayfalık PDF'e denk)
     WEB_MIN_TEXT_CHARS: int = 200                 # bundan az metin çıkarsa sayfa JavaScript ile oluşuyor sayılır
+    # HTML'deki en fazla '<' (öğe). Metin çıkarma süresi buna doğrusal (~60 µs/öğe, en kötü ~3,7 sn); ölçülen gerçek
+    # sayfalar ≤ 40.000 (Wikipedia "Turkey" 38.001, Python belgesi 39.614, TBK 11.520). Yükleme reddedilir, aramada sayfa kesilir
+    WEB_MAX_HTML_TAGS: int = 60_000
     # Kimlikte "Bot" geçmez: mevzuat.gov.tr "Bot" geçen isteğe cevap vermiyor; ad ve adres görünür kalır
     WEB_USER_AGENT: str = "Mozilla/5.0 (compatible; CiteDesk/1.0; +https://citedesk.dev)"
     # is_global'in yanlışlıkla genel saydığı ama sunucudan erişilebilen aralıklar: Azure sanal ağ servisi, NAT64

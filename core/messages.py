@@ -247,6 +247,10 @@ MESSAGES: dict[str, dict[str, str]] = {
         "tr": "Sayfadaki metin çok uzun (en fazla {limit} karakter).",
         "en": "The page contains too much text (at most {limit} characters).",
     },
+    "web_too_complex": {
+        "tr": "Sayfa çok karmaşık (çok fazla HTML öğesi içeriyor); metni çıkarılamadı.",
+        "en": "The page is too complex (it contains too many HTML elements); its text could not be extracted.",
+    },
     # Hukuk analizi
     "legal_source_unsupported": {
         "tr": "Hukuk analizi yalnızca PDF ve web sayfası için yapılabilir.",
