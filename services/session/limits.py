@@ -11,7 +11,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 
 from core.config import settings
-from core.errors import TooManyRequestsError
+from core.errors import CostlyInputError, TooManyRequestsError
 
 UPLOAD: str = "upload"
 QUESTION: str = "question"
@@ -43,7 +43,7 @@ def normalize_ip(host: str | None) -> str:
 def reserve_upload(session_id: str, client_ip: str) -> Iterator[None]:
     """
     Bir yükleme hakkı ayırır; hak yoksa TooManyRequestsError. Blok hata verirse (yükleme kabul
-    edilmezse) hak geri bırakılır.
+    edilmezse) hak geri bırakılır; CostlyInputError'da bırakılmaz.
     """
     if not settings.LIMITS_ENABLED:
         yield
@@ -51,6 +51,8 @@ def reserve_upload(session_id: str, client_ip: str) -> Iterator[None]:
     stamp: float = _consume(UPLOAD, session_id, client_ip)
     try:
         yield
+    except CostlyInputError:
+        raise  # kontrolü sunucuya pahalıya mal olan dosya hakkı harcar
     except BaseException:
         _release(UPLOAD, session_id, client_ip, stamp)
         raise

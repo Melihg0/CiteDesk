@@ -1,19 +1,33 @@
-"""PDF kaynağı: diskteki adlandırma, boyut sınırlı kaydetme, dosya kontrolü ve metin çıkarma."""
+"""
+PDF kaynağı: diskteki adlandırma, boyut sınırlı kaydetme, dosya kontrolü ve metin çıkarma. Yüklemede dosya ayrı bir
+süreçte ayrıştırılır (python -m services.sources.pdf): MuPDF çalışırken GIL'i bırakmaz, kasıtlı karmaşık bir dosya
+sunucunun bütün isteklerini dondurabilir.
+"""
+import json
 import logging
 import os
 import re
+import subprocess
+import sys
+import threading
 from collections.abc import Iterator
 from contextlib import contextmanager, suppress
+from pathlib import Path
 from typing import BinaryIO
 
 import pymupdf
 
 from core.config import settings
-from core.errors import AppError, FileTooLargeError, InvalidInputError
+from core.errors import AppError, CostlyInputError, FileTooLargeError, InvalidInputError, TooManyRequestsError
 
 logger = logging.getLogger(__name__)
 
 PDF_SIGNATURE: bytes = b"%PDF-"
+PROJECT_ROOT: Path = Path(__file__).resolve().parents[2]
+CHECK_MODULE: str = "services.sources.pdf"
+# Alt süreçteki kontrolün ana süreçten aldığı sınırlar (testler çalışırken değiştirebilir)
+CHECK_LIMITS: tuple[str, ...] = ("MAX_PDF_PAGES", "MAX_PDF_TEXT_CHARS", "PDF_SIGNATURE_WINDOW_BYTES")
+_check_slots = threading.BoundedSemaphore(settings.PDF_CHECK_MAX_PARALLEL)
 # Uygulamanın diske yazdığı dosya adı: <uuid4>.pdf
 STORED_NAME_PATTERN = re.compile(r"([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.pdf")
 
@@ -112,10 +126,10 @@ def extract_pages_from_pdf(pdf_path: str) -> list[dict]:
     return extracted_pages
 
 
-def check_pdf(pdf_path: str) -> tuple[int, list[dict]]:
+def check_pdf_in_process(pdf_path: str) -> tuple[int, list[dict]]:
     """
-    Yükleme isteği içindeki hızlı kontrol: geçerli PDF, sayfa sınırı ve okunabilir metin. Sayfa sayısını ve
-    çıkarılan sayfaları döndürür; uymayan dosyada InvalidInputError fırlatır.
+    Geçerli PDF, sayfa sınırı ve okunabilir metin kontrolünü bu süreçte yapar (yalnızca alt süreç çağırır).
+    Sayfa sayısını ve çıkarılan sayfaları döndürür; uymayan dosyada InvalidInputError fırlatır.
     """
     page_count: int = get_pdf_page_count(pdf_path)
     if page_count > settings.MAX_PDF_PAGES:
@@ -125,3 +139,69 @@ def check_pdf(pdf_path: str) -> tuple[int, list[dict]]:
     if not pages:
         raise InvalidInputError("pdf_no_text")
     return page_count, pages
+
+
+def check_pdf(pdf_path: str) -> tuple[int, list[dict]]:
+    """
+    Yükleme isteği içindeki kontrol: check_pdf_in_process'i süre sınırlı bir alt süreçte çalıştırır. Sayfa sayısını
+    ve çıkarılan sayfaları döndürür. Uymayan dosyada InvalidInputError; süre aşılırsa CostlyInputError (yükleme hakkı
+    geri verilmez); boş kontrol yeri beklenen sürede açılmazsa TooManyRequestsError.
+    """
+    if not _check_slots.acquire(timeout=settings.PDF_CHECK_WAIT_SECONDS):
+        raise TooManyRequestsError("upload_queue_full")
+    try:
+        result: dict = _run_check_process(pdf_path)
+    finally:
+        _check_slots.release()
+    if "error" in result:
+        raise InvalidInputError(result["error"], **result["params"])
+    return result["page_count"], result["pages"]
+
+
+def _run_check_process(pdf_path: str) -> dict:
+    """Kontrol alt sürecini başlatır, süre aşılırsa öldürür ve JSON sonucunu döndürür."""
+    limits: dict = {name: getattr(settings, name) for name in CHECK_LIMITS}
+    command: list[str] = [sys.executable, "-m", CHECK_MODULE, os.path.abspath(pdf_path), json.dumps(limits)]
+    try:
+        completed = subprocess.run(
+            command, cwd=PROJECT_ROOT, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL, timeout=settings.PDF_CHECK_TIMEOUT_SECONDS, check=False,
+        )
+    except subprocess.TimeoutExpired:
+        logger.warning(f"PDF kontrolü süre sınırını aştı ({os.path.basename(pdf_path)})")
+        raise CostlyInputError("pdf_too_complex", seconds=settings.PDF_CHECK_TIMEOUT_SECONDS) from None
+    if completed.returncode == 0:
+        with suppress(ValueError):
+            return json.loads(completed.stdout)
+    logger.warning(f"PDF kontrol süreci başarısız ({os.path.basename(pdf_path)}): çıkış kodu {completed.returncode}")
+    raise InvalidInputError("pdf_unreadable")
+
+
+def _prefer_oom_kill() -> None:
+    """Linux'ta bellek biterse çekirdek önce bu alt süreci öldürsün; sunucu süreci ayakta kalır."""
+    with suppress(OSError), open("/proc/self/oom_score_adj", "w") as file:
+        file.write("1000")
+
+
+def _run_check_child(pdf_path: str, limits_json: str) -> None:
+    """
+    Alt süreç girişi: sınırları ana süreçten alır, kontrolü yapar ve sonucu JSON olarak gerçek stdout'a yazar
+    ({"page_count", "pages"} ya da {"error", "params"}). MuPDF uyarılarını stdout'a yazdığı için stdout boşa yönlenir.
+    """
+    result_stream = os.fdopen(os.dup(sys.stdout.fileno()), "w", encoding="ascii")
+    os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+    _prefer_oom_kill()
+    for name, value in json.loads(limits_json).items():
+        if name in CHECK_LIMITS:
+            setattr(settings, name, value)
+    try:
+        page_count, pages = check_pdf_in_process(pdf_path)
+        result: dict = {"page_count": page_count, "pages": pages}
+    except AppError as error:
+        result = {"error": error.message_key, "params": error.params}
+    result_stream.write(json.dumps(result, ensure_ascii=True))
+    result_stream.close()
+
+
+if __name__ == "__main__":
+    _run_check_child(sys.argv[1], sys.argv[2])

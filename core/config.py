@@ -215,6 +215,9 @@ class Settings:
     MAX_PDF_TEXT_CHARS: int = 1_000_000
     UPLOAD_COPY_BLOCK_BYTES: int = 1024 * 1024  # Dosya diske bu boyuttaki bloklarla kopyalanır
     PDF_SIGNATURE_WINDOW_BYTES: int = 1024  # "%PDF-" imzası dosyanın bu kadarlık başında aranır
+    PDF_CHECK_TIMEOUT_SECONDS: int = 20  # PDF kontrolü (ayrı süreç) en fazla bu kadar sürer; aşan dosya reddedilir, hak geri verilmez
+    PDF_CHECK_MAX_PARALLEL: int = 1      # aynı anda çalışan PDF kontrol süreci (sunucu 1 vCPU, ~1 GB RAM)
+    PDF_CHECK_WAIT_SECONDS: int = 30     # boş kontrol yeri için en fazla bekleme; açılmazsa 429
     TITLE_MAX_CHARS: int = 200  # Belge başlığı (dosya adı) üst sınırı; modellere de bu başlık gider
     # Aynı anda tek yükleme işlenir, diğerleri sırada "processing" bekler: iki iş aynı günlük hakkı "yeter" göremez
     UPLOAD_MAX_PARALLEL_JOBS: int = 1

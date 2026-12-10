@@ -27,6 +27,10 @@ class InvalidInputError(AppError):
     """İstek geçersiz."""
 
 
+class CostlyInputError(InvalidInputError):
+    """İstek geçersiz ve kontrolü sunucuya pahalıya mal oldu (ör. süre sınırına kadar ayrıştırılan dosya): yükleme hakkı geri verilmez."""
+
+
 class NotFoundError(AppError):
     """İstenen kayıt veya dosya yok."""
 

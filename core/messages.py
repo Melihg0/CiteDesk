@@ -133,6 +133,10 @@ MESSAGES: dict[str, dict[str, str]] = {
         "tr": "PDF'teki metin çok uzun (en fazla {limit} karakter); belgeyi bölüp yükleyin.",
         "en": "The PDF contains too much text (at most {limit} characters); split the document.",
     },
+    "pdf_too_complex": {
+        "tr": "PDF {seconds} saniyede okunamadı; dosya çok karmaşık ya da bozuk olabilir.",
+        "en": "The PDF could not be read within {seconds} seconds; the file may be too complex or damaged.",
+    },
     "request_too_large": {
         "tr": "İstek çok büyük.",
         "en": "The request is too large.",

@@ -33,7 +33,7 @@ from services.chat.document_summary import generate_initial_summary
 from services.embedding.service import generate_document_embeddings
 from services.sources.library import discard_failed_document
 from services.sources.chunking import chunk_timed_lines
-from services.sources.pdf import check_pdf, extract_pages_from_pdf, remove_pdf, save_uploaded_pdf
+from services.sources.pdf import check_pdf, remove_pdf, save_uploaded_pdf
 from services.sources.source_types import ExtractedSource, SourceType
 from services.sources.web import check_web, chunk_web_parts, extract_web
 from services.sources.youtube import check_youtube, extract_youtube
@@ -45,7 +45,7 @@ logger = logging.getLogger(__name__)
 
 
 SOURCE_TYPES: dict[str, SourceType] = {
-    "pdf": SourceType(check=check_pdf, extract=lambda path: ExtractedSource(extract_pages_from_pdf(path))),
+    "pdf": SourceType(check=check_pdf, extract=lambda path: ExtractedSource(check_pdf(path)[1])),
     "youtube": SourceType(
         check=check_youtube, extract=extract_youtube, chunk=chunk_timed_lines, empty_text_key="youtube_no_speech"
     ),
