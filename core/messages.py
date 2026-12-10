@@ -236,6 +236,10 @@ MESSAGES: dict[str, dict[str, str]] = {
         "tr": "Hukuk analizi yalnızca PDF ve web sayfası için yapılabilir.",
         "en": "Legal analysis is available only for PDFs and web pages.",
     },
+    "legal_analysis_running": {
+        "tr": "Bir analiziniz hâlâ hazırlanıyor; yenisini o bittikten sonra başlatabilirsiniz.",
+        "en": "One of your analyses is still being prepared; you can start a new one when it finishes.",
+    },
     "legal_queue_full": {
         "tr": "Şu an çok sayıda analiz sırada bekliyor, lütfen biraz sonra tekrar deneyin.",
         "en": "Too many analyses are waiting right now, please try again a little later.",

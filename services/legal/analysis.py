@@ -44,13 +44,15 @@ _LANGUAGE_NAMES: dict[str, str] = {"tr": "Turkish", "en": "English"}
 def validate_analysis_request(doc_id: str, session_id: str) -> dict:
     """
     Analizden önceki kontroller: belge oturumun mu (değilse 404), türü PDF ya da web sayfası mı (400), hazır mı (409),
-    analiz sırası dolu mu (429). Belgenin kaydını döndürür.
+    oturumun bitmemiş analizi var mı ya da analiz sırası dolu mu (429). Belgenin kaydını döndürür.
     """
     document: dict = get_document(doc_id, session_id)
     if document["source_type"] not in settings.LEGAL_SOURCE_TYPES:
         raise InvalidInputError("legal_source_unsupported")
     if document["status"] != settings.DOC_STATUS_READY:
         raise ConflictError("documents_not_ready")
+    if count_processing_analyses(session_id) >= settings.LEGAL_MAX_PENDING_PER_SESSION:
+        raise TooManyRequestsError("legal_analysis_running")
     if count_processing_analyses() >= settings.LEGAL_MAX_PENDING_ANALYSES:
         raise TooManyRequestsError("legal_queue_full")
     return document
@@ -95,15 +97,19 @@ def _encode_analysis_failure(error: Exception) -> str:
 
 def generate_analysis(document: dict, chunks: list[dict], language: str) -> tuple[dict, bool, str]:
     """
-    Analizi hukuk zincirine gönderir: Gemini modellerine belgenin tamamı, Groq'a build_partial_chunks'ın seçtiği kısım
-    gider. Alıntılar cevabı yazan modele giden chunk'larda doğrulanır. (kaydedilecek sonuç, kısmi mi, model) döndürür.
+    Analizi hukuk zincirine gönderir. Her sağlayıcıya belgenin tamamı, sağlayıcının chunk bütçesini aşıyorsa
+    build_partial_chunks'ın seçtiği kısım gider (Gemini'de belgenin tamamı çoğu zaman sığar, Groq'ta çoğu zaman
+    sığmaz). Analiz, cevabı yazan modele belgenin bir kısmı gittiyse kısmidir. Alıntılar o modele giden chunk'larda
+    doğrulanır. (kaydedilecek sonuç, kısmi mi, model) döndürür.
     """
+    document_tokens: int = count_prompt_tokens([{"content": "\n\n".join(chunk["text"] for chunk in chunks)}])
 
     @functools.cache
     def build(provider: str) -> tuple[list[dict], list[dict]]:
         """Sağlayıcının isteğini ve ona giden chunk'ları bir kez kurar."""
-        partial: bool = provider == "groq"
-        sent: list[dict] = build_partial_chunks(document, chunks) if partial else chunks
+        budget: int = settings.LEGAL_CHUNK_TOKENS[provider]
+        sent: list[dict] = chunks if document_tokens <= budget else build_partial_chunks(document, chunks, budget)
+        partial: bool = len(sent) < len(chunks)
         messages: list[dict] = [
             {"role": "system", "content": get_legal_analysis_prompt(language, partial)},
             {"role": "user", "content": format_legal_document(document["title"], sent, document["source_type"])},
@@ -121,14 +127,14 @@ def generate_analysis(document: dict, chunks: list[dict], language: str) -> tupl
         timeout_seconds=settings.LEGAL_TIMEOUT_SECONDS,
         thinking_allowance_tokens=settings.LEGAL_GEMINI_THINKING_ALLOWANCE_TOKENS,
     )
-    partial: bool = provider_of(model) == "groq"
-    return verify_analysis(analysis, build(provider_of(model))[1], document), partial, model
+    sent: list[dict] = build(provider_of(model))[1]
+    return verify_analysis(analysis, sent, document), len(sent) < len(chunks), model
 
 
-def build_partial_chunks(document: dict, chunks: list[dict]) -> list[dict]:
+def build_partial_chunks(document: dict, chunks: list[dict], max_tokens: int) -> list[dict]:
     """
-    Groq yedeğine gidecek chunk'lar: ilk ve son chunk'lar ile belgenin dilinde risk aramasının en iyileri,
-    LEGAL_GROQ_CHUNK_TOKENS içinde. Arama yapılamazsa (embedding/Qdrant hatası) yalnızca baştan ve sondan seçilir.
+    Belge bütçeye sığmadığında modele gidecek kısım: ilk ve son chunk'lar ile belgenin dilinde risk aramasının en
+    iyileri, max_tokens içinde. Arama yapılamazsa (embedding/Qdrant hatası) yalnızca baştan ve sondan seçilir.
     """
     query: str = settings.LEGAL_RISK_QUERIES.get(document.get("summary_language") or "", settings.LEGAL_RISK_QUERIES["English"])
     try:
@@ -136,7 +142,7 @@ def build_partial_chunks(document: dict, chunks: list[dict]) -> list[dict]:
     except ExternalServiceError as error:
         logger.warning(f"Hukuk analizinin risk araması yapılamadı, baştan ve sondan seçiliyor: {error!r}")
         ranked = []
-    return select_partial_chunks(chunks, ranked, settings.LEGAL_GROQ_CHUNK_TOKENS)
+    return select_partial_chunks(chunks, ranked, max_tokens)
 
 
 def select_partial_chunks(chunks: list[dict], ranked: list[dict], max_tokens: int) -> list[dict]:
@@ -205,20 +211,21 @@ def verify_analysis(analysis: LegalAnalysis, sent_chunks: list[dict], document: 
 def _check_elided_quote(quote: str, chunks: list[dict], documents: list[dict]) -> dict | None:
     """
     Üç noktayla kısaltılmış alıntıyı doğrular: alıntı üç noktalardan bölünür, kısa parçalar atılır, kalan parçaların
-    hepsi aynı chunk'ta bulunursa en uzun parçanın sonucu döner (konum ve eşleşen metin). Kalan parçaların toplamı
-    bulanık eşleşme sınırından kısaysa ya da parçalar tek chunk'ta toplanmıyorsa None.
+    hepsi (normalize edilmiş haliyle, birebir) aynı chunk'ta geçiyorsa en uzun parçanın o chunk'taki sonucu döner
+    (konum ve eşleşen metin). Kalan parçaların toplamı bulanık eşleşme sınırından kısaysa ya da parçalar tek chunk'ta
+    toplanmıyorsa None.
     """
     segments: list[str] = [
-        segment.strip() for segment in _ELLIPSIS.split(quote)
+        normalize_text(segment) for segment in _ELLIPSIS.split(quote)
         if len(normalize_text(segment)) >= settings.QUOTE_MIN_CHARS
     ]
-    if sum(len(normalize_text(segment)) for segment in segments) < settings.QUOTE_FUZZY_MIN_CHARS:
+    if sum(len(segment) for segment in segments) < settings.QUOTE_FUZZY_MIN_CHARS:
         return None
-    segments.sort(key=len, reverse=True)
     for chunk in chunks:
-        longest: list[dict] = check_quotes(segments[:1], [chunk], documents, 1)
-        if longest and all(check_quotes([segment], [chunk], documents, 1) for segment in segments[1:]):
-            return longest[0]
+        chunk_text: str = normalize_text(chunk["text"])
+        if all(segment in chunk_text for segment in segments):
+            found: list[dict] = check_quotes([max(segments, key=len)], [chunk], documents, 1)
+            return found[0] if found else None
     return None
 
 

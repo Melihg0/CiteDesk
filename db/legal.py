@@ -30,12 +30,15 @@ def get_legal_analysis(chat_id: str, session_id: str) -> dict | None:
         return dict(row) if row else None
 
 
-def count_processing_analyses() -> int:
-    """Sırada bekleyen ya da çalışan analiz sayısı."""
+def count_processing_analyses(session_id: str | None = None) -> int:
+    """Sırada bekleyen ya da çalışan analiz sayısı; session_id verilirse yalnızca o oturumun."""
+    query: str = "SELECT COUNT(*) FROM legal_analyses WHERE status = ?"
+    params: tuple = (settings.DOC_STATUS_PROCESSING,)
+    if session_id is not None:
+        query += " AND session_id = ?"
+        params += (session_id,)
     with get_db_connection() as conn:
-        return conn.execute(
-            "SELECT COUNT(*) FROM legal_analyses WHERE status = ?", (settings.DOC_STATUS_PROCESSING,)
-        ).fetchone()[0]
+        return conn.execute(query, params).fetchone()[0]
 
 
 def finish_legal_analysis(chat_id: str, result: dict, partial: bool, model: str) -> bool:

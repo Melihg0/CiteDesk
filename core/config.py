@@ -258,12 +258,13 @@ class Settings:
     RAG_CHAT_MAX_CHUNKS: dict[str, int] = {"gemini": 4, "groq": 4}
     RAG_CHAT_MAX_COMPLETION_TOKENS: int = 1800  # Cevap üst sınırı (düşünme dahil)
 
-    # Hukuk analizi (services/legal/): Gemini'ye belgenin tamamı, Groq yedeğine belgenin bir kısmı gider. Arka planda,
+    # Hukuk analizi (services/legal/): Gemini'ye belgenin tamamı (bütçeyi aşmazsa), Groq yedeğine belgenin bir kısmı gider. Arka planda,
     # kendi tek işlik sırasında; her analiz bir soru hakkı harcar
     LEGAL_SOURCE_TYPES: tuple[str, ...] = ("pdf", "web")
     # Hukuk sohbetinde Türkçe sorunun web araması önce bu resmi sitelerde yapılır; okunabilir sonuç yoksa genel arama
     LEGAL_OFFICIAL_SITES: tuple[str, ...] = ("mevzuat.gov.tr", "resmigazete.gov.tr")
     LEGAL_MAX_PENDING_ANALYSES: int = 10           # sırada bekleyen + çalışan analiz; dolunca yeni analiz 429
+    LEGAL_MAX_PENDING_PER_SESSION: int = 1         # bir oturumun aynı anda sıradaki analizi; aşarsa 429
     LEGAL_TEMPERATURE: float = 0.2                 # yalnızca Groq'a gönderilir
     # Deneme betiği (5 sözleşme + 1 web sayfası, gemini-3.5-flash-lite "high"): 12,6–22,6 sn, düşünme 3.765–8.162,
     # cevap en çok ~1.200 token. Deneme süresi en uzun ölçümün ~2,5 katı, düşünme payı en yüksek ölçümün ~1,5 katı
@@ -281,7 +282,10 @@ class Settings:
     LEGAL_BRIEF_LINE_MAX_CHARS: int = 160
     # Groq yedeği: belge parçaları + prompt + şema + cevap 7.000'i aşmaz. Ölçüm: Groq girişi tahminimizden ~440 fazla
     # sayıyor (şema); 3.500 tokenlık parçayla giriş 4.812, cevaplar 1.495–1.808
-    LEGAL_GROQ_CHUNK_TOKENS: int = 3400            # Groq yedeğinde belge parçalarına ayrılan kısım
+    # Modele giden belge parçalarının sağlayıcıya göre üst sınırı; belge sığmazsa baş, son ve risk araması seçilir ve
+    # analiz kısmi olur. Gemini: dakikada 250K giriş (gemini-3.5-flash-lite), 120K'dan fazlası o dakikadaki sohbetlerin
+    # payını yer; deneme belgelerinin en uzunu 45,6K. Groq: 8K TPM'e sığmak için
+    LEGAL_CHUNK_TOKENS: dict[str, int] = {"gemini": 120_000, "groq": 3400}
     LEGAL_GROQ_MAX_COMPLETION_TOKENS: int = 2100   # Groq'ta analiz cevabı (düşünme dahil)
     # Groq yedeğinde ilk/son chunk'tan sonra eklenen parçaları bulan arama; belgenin diline göre (summary_language)
     LEGAL_RISK_QUERIES: dict[str, str] = {
