@@ -184,14 +184,14 @@ def _answer_from_chunks(
     prompt'u ve analizin kısa hali). Cevabı, doğrulanan alıntıları ve cevabı yazan modeli döndürür.
     """
     is_follow_up: bool = route.intent == "follow_up"
-    previous_question: str | None = (
-        next((m["content"] for m in reversed(history) if m["role"] == "user"), None)
-        if is_follow_up else None
-    )
     question: str = (
         format_contextual_question(request.message, route.search_query) if is_follow_up else request.message
     )
-    search_text: str = build_search_text(request.message, route.search_query, previous_question)
+    # Devam mesajı ("peki ya hızı?") başka bir şeye gönderme yapar; soru çözümlemenin bağımsız sorusu tek başına aranır
+    search_text: str = (
+        (route.search_query or request.message) if is_follow_up
+        else build_search_text(request.message, route.search_query)
+    )
 
     # Belge seçimi sohbet sırasında değişebilir: yalnızca şu an seçili belgelerin önceki chunk'ları kullanılır
     chunks: list[dict] = [

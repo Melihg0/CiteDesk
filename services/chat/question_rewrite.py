@@ -83,12 +83,12 @@ def _build_route_messages(
     return messages
 
 
-def build_search_text(message: str, search_query: str, previous_question: str | None = None) -> str:
+def build_search_text(message: str, search_query: str) -> str:
     """
-    Aramaya (embedding) gidecek metni kurar: önceki soru (verildiyse), mesaj ve yeniden yazılmış soru.
-    Boş ve tekrar eden parçaları atar, kalanları " | " ile birleştirir.
+    Yeni sorunun aramaya (embedding) gidecek metnini kurar: mesaj ve yeniden yazılmış soru. Boş ve tekrar eden
+    parçaları atar, kalanları " | " ile birleştirir.
     """
-    parts: list[str] = [part for part in (previous_question, message, search_query) if part]
+    parts: list[str] = [part for part in (message, search_query) if part]
     return " | ".join(dict.fromkeys(parts))
 
 
