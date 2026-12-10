@@ -111,8 +111,8 @@ class Settings:
             ("openai/gpt-oss-20b", "low"),
             ("gemini-3.1-flash-lite", "minimal"),
         ],
-        # Hukuk analizi (arka plan): 3.5-flash-lite en yüksek düşünmeyle 3 denemeye kadar (aralarında
-        # LLM_SAME_MODEL_RETRY_WAIT_SECONDS), sonra Groq'ta belgenin bir kısmıyla. 3.1-flash-lite deneme betiğinde
+        # Hukuk analizi (arka plan): 3.5-flash-lite en yüksek düşünmeyle 3 denemeye kadar (aralarında kısa bekleme,
+        # yalnızca LLM_SAME_MODEL_RETRY_WINDOW_SECONDS içinde), sonra Groq'ta belgenin bir kısmıyla. 3.1-flash-lite deneme betiğinde
         # 6 denemenin 6'sında 503 verdi, zincire alınmadı
         "legal": [
             ("gemini-3.5-flash-lite", "high"),
@@ -124,12 +124,16 @@ class Settings:
     LLM_TIMEOUT_SECONDS: int = 20              # Kullanıcının beklediği işte tek model denemesi
     LLM_BACKGROUND_TIMEOUT_SECONDS: int = 10   # Arka plan işinde tek deneme (Gemini 10 sn'den kısasını kabul etmiyor)
     LLM_COOLDOWN_SECONDS: int = 60             # Hata veren model (ya da bağlanılamayan sağlayıcı) bu kadar atlanır
-    # Zincirde aynı model birden çok kez yazılıysa (hukuk analizi) başarısız denemeden sonra bu kadar beklenir;
-    # soğumayla aynı süre: beklenince 60 sn'lik soğuma biter, uzun soğumadaki model beklenmeden atlanır
-    LLM_SAME_MODEL_RETRY_WAIT_SECONDS: int = 60
+    # Zincirde aynı model birden çok kez yazılıysa (hukuk analizi): yoğunluk ya da bozuk cevap hatasından sonra bu kadar
+    # beklenip yeniden denenir, ama yalnızca modelin bu çağrıdaki ilk denemesinden beri pencere dolmadıysa. Gemini'nin
+    # yoğunluk hatası 1–3 sn'de gelir; takılan deneme pencereyi doldurur ve beklemeden sonraki modele geçilir.
+    # Uzun soğumadaki (günlük hak, art arda yoğunluk) model yeniden denenmez
+    LLM_SAME_MODEL_RETRY_WAIT_SECONDS: int = 5
+    LLM_SAME_MODEL_RETRY_WINDOW_SECONDS: int = 40
     LLM_LONG_COOLDOWN_SECONDS: int = 60 * 60   # Günlük hakkı bitmiş sayılan model bu kadar atlanır
-    # Model arada hiç cevap vermeden art arda bu kadar yoğunluk hatası verirse günlük hakkı bitmiş sayılır
+    # Model arada hiç cevap vermeden art arda bu kadar yoğunluk hatası verirse LLM_OVERLOAD_COOLDOWN_SECONDS atlanır
     LLM_OVERLOAD_STREAK_LIMIT: int = 3
+    LLM_OVERLOAD_COOLDOWN_SECONDS: int = 30 * 60
     LLM_TOKEN_ESTIMATE_MARGIN: float = 1.1     # tiktoken (o200k) sayımına eklenen pay
     # Gemini'de düşünme tokenları cevap sınırının içinden düşer; görevin cevap sınırına bu pay eklenir
     # (gemini-3.5-flash-lite "medium" ile en çok ~4.700 harcadı; 20 sn'lik denemede ~6.500'den fazlası zaten
@@ -267,8 +271,8 @@ class Settings:
     LEGAL_MAX_PENDING_PER_SESSION: int = 1         # bir oturumun aynı anda sıradaki analizi; aşarsa 429
     LEGAL_TEMPERATURE: float = 0.2                 # yalnızca Groq'a gönderilir
     # Deneme betiği (5 sözleşme + 1 web sayfası, gemini-3.5-flash-lite "high"): 12,6–22,6 sn, düşünme 3.765–8.162,
-    # cevap en çok ~1.200 token. Deneme süresi en uzun ölçümün ~2,5 katı, düşünme payı en yüksek ölçümün ~1,5 katı
-    LEGAL_TIMEOUT_SECONDS: int = 60
+    # cevap en çok ~1.200 token. Deneme süresi en uzun ölçümün ~2 katı, düşünme payı en yüksek ölçümün ~1,5 katı
+    LEGAL_TIMEOUT_SECONDS: int = 45
     LEGAL_GEMINI_MAX_COMPLETION_TOKENS: int = 4000
     LEGAL_GEMINI_THINKING_ALLOWANCE_TOKENS: int = 12000
     LEGAL_MAX_PARTIES: int = 3

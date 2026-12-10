@@ -49,22 +49,24 @@ def call_llm(
     veren modelin adını döndürür. prompt bir fonksiyonsa istek her sağlayıcı için ayrı kurulur (bir kez, ilk
     gerektiğinde) ve giriş tokenı sağlayıcının kendi isteğinden sayılır; max_completion_tokens de sağlayıcıya göre
     ({"gemini": ..., "groq": ...}) verilebilir. Bir model yalnızca zincirde birden çok kez yazılıysa (hukuk analizi)
-    yeniden denenir: başarısız denemeden sonra LLM_SAME_MODEL_RETRY_WAIT_SECONDS beklenir; modelin soğuması bu
-    süreden uzunsa beklemeden atlanır. Soğumadaki modeller atlanır; denenecek başka model yoksa soğumalar yok
-    sayılıp bir tur daha bakılır (sayacı dolan model yine atlanır). Kalan süre bir denemeye yetmiyorsa ya da
+    yeniden denenir: yoğunluk ya da bozuk cevap hatasından sonra kısa bir beklemeyle, yalnızca ilk denemesinden beri
+    LLM_SAME_MODEL_RETRY_WINDOW_SECONDS dolmadıysa ve uzun soğumada değilse (_may_retry). Soğumadaki modeller
+    atlanır; denenecek başka model yoksa soğumalar yok sayılıp bir tur daha bakılır (sayacı dolan model yine atlanır). Kalan süre bir denemeye yetmiyorsa ya da
     hiçbir model cevap vermezse LLMChainUnavailableError. thinking_allowance_tokens Gemini'de cevap sınırına
     eklenen düşünme payıdır.
     """
     built: dict[str, tuple[list[dict], int]] = {}   # sağlayıcı -> (mesajlar, giriş tokenı)
     attempted: bool = False
-    last_failed: str | None = None   # az önce başarısız olan model (zincirde tekrar yazılmışsa beklenir)
+    last_failed: str | None = None   # az önce başarısız olan model (zincirde tekrar yazılmışsa yeniden denenebilir)
+    last_reason: FailureReason | None = None
+    first_tried: dict[str, float] = {}   # model -> bu çağrıdaki ilk denemesinin başladığı an
     for ignore_cooldowns in (False, True):
         for model, thinking in settings.LLM_CHAINS[chain_name]:
             if model == last_failed:
-                if _cooling_seconds(model) > settings.LLM_SAME_MODEL_RETRY_WAIT_SECONDS:
+                if not _may_retry(model, last_reason, first_tried[model]):
                     continue
-                _sleep(settings.LLM_SAME_MODEL_RETRY_WAIT_SECONDS)
-            if not ignore_cooldowns and _is_cooling(model):
+                _sleep(settings.LLM_SAME_MODEL_RETRY_WAIT_SECONDS)   # kısa soğuması yeniden denemede yok sayılır
+            elif not ignore_cooldowns and _is_cooling(model):
                 continue
             remaining: float | None = deadline.remaining_seconds()
             if remaining is not None and remaining < timeout_seconds:
@@ -77,6 +79,7 @@ def call_llm(
                 continue
             attempted = True
             started: float = deadline.now()
+            first_tried.setdefault(model, started)
             completion_limit: int = (
                 max_completion_tokens[provider] if isinstance(max_completion_tokens, dict) else max_completion_tokens
             )
@@ -87,13 +90,26 @@ def call_llm(
                 )
             except ModelCallError as error:
                 _record_failure(model, error.reason)
-                last_failed = model
+                last_failed, last_reason = model, error.reason
                 logger.warning(f"LLM [{model}] başarısız ({error.reason}, {deadline.now() - started:.1f} sn): {error}")
                 continue
             return result, model
         if attempted:
             break
     raise LLMChainUnavailableError(f"{chain_name}: zincirdeki hiçbir model cevap veremedi.")
+
+
+def _may_retry(model: str, reason: FailureReason | None, first_tried: float) -> bool:
+    """
+    Zincirde tekrar yazılı model az önce başarısız olduysa yeniden denenir mi: yalnızca yoğunluk ya da bozuk cevap
+    hatasından sonra, model uzun soğumada değilse ve ilk denemesinden beri LLM_SAME_MODEL_RETRY_WINDOW_SECONDS
+    dolmadıysa (takılan deneme pencereyi doldurur, sonraki modele beklemeden geçilir).
+    """
+    return (
+        reason in (FailureReason.OVERLOADED, FailureReason.BAD_OUTPUT)
+        and _cooling_seconds(model) <= settings.LLM_COOLDOWN_SECONDS
+        and deadline.now() - first_tried < settings.LLM_SAME_MODEL_RETRY_WINDOW_SECONDS
+    )
 
 
 def _build_prompt(prompt: Prompt, provider: str, built: dict[str, tuple[list[dict], int]]) -> tuple[list[dict], int]:
@@ -199,7 +215,7 @@ def _record_failure(model: str, reason: FailureReason) -> None:
         if reason == FailureReason.OVERLOADED:
             _overload_streak[model] = _overload_streak.get(model, 0) + 1
             if _overload_streak[model] >= settings.LLM_OVERLOAD_STREAK_LIMIT:
-                seconds = settings.LLM_LONG_COOLDOWN_SECONDS
+                seconds = settings.LLM_OVERLOAD_COOLDOWN_SECONDS
         elif reason == FailureReason.UNREACHABLE:
             key = provider_of(model)
         elif reason == FailureReason.DAILY_LIMIT:
