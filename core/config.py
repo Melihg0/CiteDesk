@@ -175,6 +175,7 @@ class Settings:
     WEB_READ_TIMEOUT_SECONDS: int = 8             # sunucudan tek okumada beklenen en uzun süre
     WEB_DEADLINE_MARGIN_SECONDS: float = 0.05     # toplam süreden bu kadar az kaldıysa yeni ağ işlemi başlatılmaz
     WEB_MAX_BYTES: int = 5 * 1024 * 1024          # açılan HTML'in en büyük boyutu (açılmış hali sayılır)
+    WEB_DECODE_BLOCK_BYTES: int = 64 * 1024       # gzip/deflate gövdede tek adımda açılan en fazla bayt (sıkıştırma bombası)
     WEB_MAX_REDIRECTS: int = 5
     WEB_RETRY_STATUSES: tuple[int, ...] = (429, 500, 502, 503, 504)  # bir kez yeniden denenen durum kodları
     WEB_RETRY_WAIT_SECONDS: int = 2

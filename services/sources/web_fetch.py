@@ -9,6 +9,8 @@ import logging
 import re
 import socket
 import time
+import zlib
+from collections.abc import Iterator
 from typing import NamedTuple
 from urllib.parse import urljoin, urlsplit, urlunsplit
 
@@ -21,9 +23,9 @@ from core.errors import InvalidInputError, WebFetchError
 logger = logging.getLogger(__name__)
 
 HTML_CONTENT_TYPES: tuple[str, ...] = ("text/html", "application/xhtml+xml")
-# Kabul edilen sıkıştırma biçimleri. br ve zstd reddedilir: httpx bunları sınırsız açar, tek ağ parçası gigabaytlara
-# kabarabilir (kurulu zstandard httpx'e kendiliğinden eklenir). gzip/deflate parça başına en fazla ~1000 kat açılır
-# (~66 MB), bunun üstü 5 MB sayacına takılır
+# Kabul edilen sıkıştırma biçimleri (istekte "identity" istense de bazı siteler sıkıştırır). gzip/deflate burada,
+# her adımda en fazla WEB_DECODE_BLOCK_BYTES açılarak çözülür (httpx tek ağ parçasını ~1000 kata, ~66 MB'a açıyordu);
+# br ve zstd reddedilir
 ALLOWED_CONTENT_ENCODINGS: tuple[str, ...] = ("", "identity", "gzip", "deflate")
 REDIRECT_STATUSES: tuple[int, ...] = (301, 302, 303, 307, 308)
 _BLOCKED_NETWORKS = tuple(ipaddress.ip_network(network) for network in settings.WEB_BLOCKED_NETWORKS)
@@ -227,12 +229,43 @@ def _seconds_left(deadline: float) -> float:
     return left
 
 
+def _decoded_blocks(response: httpx.Response, encoding: str) -> Iterator[bytes]:
+    """
+    Gövdeyi ham okuyup sıkıştırmasını açarak parça parça verir; tek adımda en fazla WEB_DECODE_BLOCK_BYTES açılır.
+    deflate önce zlib başlıklı, olmazsa başlıksız denenir (httpx gibi). Bozuk sıkıştırmada WebFetchError.
+    """
+    if encoding in ("", "identity"):
+        yield from response.iter_raw()
+        return
+    decoder = zlib.decompressobj(32 + zlib.MAX_WBITS if encoding == "gzip" else zlib.MAX_WBITS)
+    first_attempt: bool = encoding == "deflate"
+    for raw in response.iter_raw():
+        data: bytes = raw
+        while data:
+            try:
+                block: bytes = decoder.decompress(data, settings.WEB_DECODE_BLOCK_BYTES)
+            except zlib.error as error:
+                if not first_attempt:
+                    raise WebFetchError("bozuk sıkıştırma") from error
+                decoder = zlib.decompressobj(-zlib.MAX_WBITS)
+                first_attempt = False
+                continue
+            first_attempt = False
+            yield block
+            data = decoder.unconsumed_tail
+    try:
+        yield decoder.flush()
+    except zlib.error as error:
+        raise WebFetchError("bozuk sıkıştırma") from error
+
+
 def _read_html(response: httpx.Response, deadline: float) -> bytes:
     """
     Cevabın gövdesini okur: sıkıştırma biçimi ya da içerik türü uygun değilse okumadan reddeder, açılmış bayt sayısını sayar (başlıktaki
     uzunluğa güvenilmez) ve toplam süreyi her gelen parçada kontrol eder.
     """
-    if response.headers.get("content-encoding", "").strip().lower() not in ALLOWED_CONTENT_ENCODINGS:
+    encoding: str = response.headers.get("content-encoding", "").strip().lower()
+    if encoding not in ALLOWED_CONTENT_ENCODINGS:
         raise InvalidInputError("web_not_html")
     kind: str = response.headers.get("content-type", "").split(";")[0].strip().lower()
     if kind == "application/pdf":
@@ -245,7 +278,7 @@ def _read_html(response: httpx.Response, deadline: float) -> bytes:
         raise InvalidInputError("web_too_large", limit=limit_mb)
 
     body = bytearray()
-    for block in response.iter_bytes():
+    for block in _decoded_blocks(response, encoding):
         if time.monotonic() > deadline:
             raise WebFetchError("süre doldu")
         body += block
