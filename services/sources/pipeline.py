@@ -173,11 +173,16 @@ def submit_source(doc_id: str, session_id: str, source_type: str, title: str, lo
 
 
 def _chunk_pages(source_type: str, pages: list[dict]) -> list[dict]:
-    """Parçaları türün kendi yöntemiyle chunk'lar; temizlikten sonra metin kalmıyorsa InvalidInputError."""
+    """
+    Parçaları türün kendi yöntemiyle chunk'lar. Temizlikten sonra metin kalmıyorsa ya da chunk sayısı
+    MAX_DOCUMENT_CHUNKS'ı aşıyorsa (tek belge günlük embedding hakkının büyük kısmını harcamasın) InvalidInputError.
+    """
     source: SourceType = SOURCE_TYPES[source_type]
     chunks: list[dict] = source.chunk(pages)
     if not chunks:
         raise InvalidInputError(source.empty_text_key)
+    if len(chunks) > settings.MAX_DOCUMENT_CHUNKS:
+        raise InvalidInputError("document_too_many_chunks", limit=settings.MAX_DOCUMENT_CHUNKS, count=len(chunks))
     return chunks
 
 

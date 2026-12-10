@@ -145,6 +145,7 @@ class Settings:
     YOUTUBE_MAX_CAPTION_SECONDS: int = 180 * 60   # altyazısı olan videoda en uzun süre (~65 chunk)
     YOUTUBE_MAX_WHISPER_SECONDS: int = 30 * 60    # sesi Whisper'a gidecek videoda en uzun süre
     YOUTUBE_MIN_TEXT_CHARS: int = 40              # temizlenince bundan az metin kalan video reddedilir
+    YOUTUBE_MAX_TEXT_CHARS: int = 1_000_000       # altyazı/transkript metni üst sınırı (PDF'tekiyle aynı)
     YOUTUBE_INFO_TIMEOUT_SECONDS: int = 45        # yt-dlp video bilgisi
     YOUTUBE_DOWNLOAD_TIMEOUT_SECONDS: int = 240   # yt-dlp ses indirme (süreç aşımda sonlandırılır)
     YOUTUBE_SOCKET_TIMEOUT_SECONDS: int = 15      # yt-dlp tek ağ isteği
@@ -207,6 +208,7 @@ class Settings:
     UPLOAD_DIR: str = "uploads"
     STATIC_DIR: str = "static"  # Arayüz dosyaları (index.html, style.css, app.js); main.py /static'e bağlar
     MAX_PDF_PAGES: int = 100  # PDF başına en fazla sayfa; embedding'den önce kontrol edilir
+    MAX_DOCUMENT_CHUNKS: int = 300  # her kaynak türünde belge başına en fazla chunk; aşan belge reddedilir
     MAX_UPLOAD_BYTES: int = 20 * 1024 * 1024  # Yüklenen dosya üst sınırı (20 MB); aşan dosya 413 alır
     # İstek gövdesi okunurken sayılır; aşınca okuma durur (sunucu belleği ~1 GB, Cloudflare 100 MB'a izin verir)
     UPLOAD_BODY_OVERHEAD_BYTES: int = 64 * 1024  # Yükleme isteğinde dosyaya ek form başlıkları payı

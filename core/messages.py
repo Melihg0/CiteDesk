@@ -137,6 +137,10 @@ MESSAGES: dict[str, dict[str, str]] = {
         "tr": "PDF'teki metin çok uzun (en fazla {limit} karakter); belgeyi bölüp yükleyin.",
         "en": "The PDF contains too much text (at most {limit} characters); split the document.",
     },
+    "document_too_many_chunks": {
+        "tr": "Belge çok uzun: {count} parçaya bölündü, en fazla {limit} parça işlenebiliyor. Belgeyi bölüp ayrı ayrı yükleyin.",
+        "en": "The document is too long: it was split into {count} parts, at most {limit} can be processed. Split it and upload the parts separately.",
+    },
     "pdf_too_complex": {
         "tr": "PDF {seconds} saniyede okunamadı; dosya çok karmaşık ya da bozuk olabilir.",
         "en": "The PDF could not be read within {seconds} seconds; the file may be too complex or damaged.",
@@ -185,6 +189,10 @@ MESSAGES: dict[str, dict[str, str]] = {
     "youtube_no_speech": {
         "tr": "Videoda konuşma bulunamadı.",
         "en": "No speech was found in the video.",
+    },
+    "youtube_too_much_text": {
+        "tr": "Videonun metni çok uzun (en fazla {limit} karakter).",
+        "en": "The video's text is too long (at most {limit} characters).",
     },
     "youtube_text_unavailable": {
         "tr": "Bu videonun metni alınamadı, lütfen daha sonra tekrar deneyin.",

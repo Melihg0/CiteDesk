@@ -184,15 +184,19 @@ def _find_video_text(video_id: str) -> ExtractedSource:
         title = _fetch_oembed_title(video_id)
 
     lines: list[dict] | None = fetch_caption_lines(video_id, language)
-    if lines and info is None and lines[-1]["page_number"] > settings.YOUTUBE_MAX_CAPTION_SECONDS:
+    # Süre bilinmiyorsa (bilgi yok ya da süre alanı boş) sınır son altyazının zamanıyla uygulanır
+    if lines and not duration and lines[-1]["page_number"] > settings.YOUTUBE_MAX_CAPTION_SECONDS:
         raise InvalidInputError(
             "youtube_too_long", **_duration_params(lines[-1]["page_number"], settings.YOUTUBE_MAX_CAPTION_SECONDS)
         )
     # Yalnızca ses etiketlerinden ([Müzik]) oluşan altyazı metin sayılmaz
     if not lines or _text_length(lines) < settings.YOUTUBE_MIN_TEXT_CHARS:
         lines = _transcribe_with_whisper(video_id, info, duration)
-    if _text_length(lines) < settings.YOUTUBE_MIN_TEXT_CHARS:
+    text_length: int = _text_length(lines)
+    if text_length < settings.YOUTUBE_MIN_TEXT_CHARS:
         raise InvalidInputError("youtube_no_speech")
+    if text_length > settings.YOUTUBE_MAX_TEXT_CHARS:
+        raise InvalidInputError("youtube_too_much_text", limit=settings.YOUTUBE_MAX_TEXT_CHARS)
     return ExtractedSource(lines, title)
 
 
