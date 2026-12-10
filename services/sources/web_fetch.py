@@ -142,15 +142,60 @@ def resolve_public_addresses(host: str, port: int) -> list[str]:
     return sorted(addresses, key=lambda address: ":" in address)
 
 
+def _clamp_timeout(timeout: float | None, deadline: float, error_class: type[Exception]) -> float:
+    """
+    Tek ağ işleminin süresini toplam süreden kalanla sınırlar; kalmadıysa error_class (httpcore zaman aşımı) fırlatır.
+    Okuma sınırı her çağrıda yeniden hesaplanır: başlığı ya da gövdeyi damla damla gönderen sunucu toplam süreyi aşamaz.
+    """
+    left: float = deadline - time.monotonic()
+    if left <= settings.WEB_DEADLINE_MARGIN_SECONDS:
+        raise error_class("toplam süre doldu")
+    return left if timeout is None else min(timeout, left)
+
+
+class _DeadlineStream(httpcore.NetworkStream):
+    """Ağ akışı sarmalayıcısı: okuma, yazma ve TLS el sıkışması fetch_page'in toplam süresini aşamaz."""
+
+    def __init__(self, stream: httpcore.NetworkStream, deadline: float) -> None:
+        self._stream = stream
+        self._deadline = deadline
+
+    def read(self, max_bytes: int, timeout: float | None = None) -> bytes:
+        return self._stream.read(max_bytes, _clamp_timeout(timeout, self._deadline, httpcore.ReadTimeout))
+
+    def write(self, buffer: bytes, timeout: float | None = None) -> None:
+        self._stream.write(buffer, _clamp_timeout(timeout, self._deadline, httpcore.WriteTimeout))
+
+    def close(self) -> None:
+        self._stream.close()
+
+    def start_tls(self, ssl_context, server_hostname=None, timeout=None) -> httpcore.NetworkStream:
+        # Python'un TLS el sıkışması verilen süreyi bütün el sıkışmasına uygular (tek okuma başına değil)
+        clamped: float = _clamp_timeout(timeout, self._deadline, httpcore.ConnectTimeout)
+        return _DeadlineStream(self._stream.start_tls(ssl_context, server_hostname, clamped), self._deadline)
+
+    def get_extra_info(self, info: str):
+        return self._stream.get_extra_info(info)
+
+
 class _PinnedBackend(httpcore.SyncBackend):
-    """Adı kendisi çözüp kontrol eder ve soketi kontrol edilen IP'ye açar (httpcore adı yeniden çözmez)."""
+    """
+    Adı kendisi çözüp kontrol eder ve soketi kontrol edilen IP'ye açar (httpcore adı yeniden çözmez). Bağlantı ve
+    sonraki her ağ işlemi deadline'a (time.monotonic) kadar sürebilir. Ad çözümü (getaddrinfo) sistemin süresiyle sınırlıdır.
+    """
+
+    def __init__(self, deadline: float) -> None:
+        self._deadline = deadline
 
     def connect_tcp(self, host, port, timeout=None, local_address=None, socket_options=None):
         last_error: Exception | None = None
         for address in resolve_public_addresses(host, port)[:2]:
             try:
-                return super().connect_tcp(address, port, timeout=timeout, local_address=local_address,
-                                           socket_options=socket_options)
+                stream = super().connect_tcp(
+                    address, port, timeout=_clamp_timeout(timeout, self._deadline, httpcore.ConnectTimeout),
+                    local_address=local_address, socket_options=socket_options,
+                )
+                return _DeadlineStream(stream, self._deadline)
             except (httpcore.ConnectError, httpcore.ConnectTimeout) as error:
                 last_error = error
         raise last_error
@@ -162,7 +207,7 @@ class _PinnedBackend(httpcore.SyncBackend):
 class _PinnedTransport(httpx.HTTPTransport):
     """httpx taşıyıcısı; bağlantı havuzu adresi kendi çözen _PinnedBackend ile kurulur (httpx bunu dışarı açmaz)."""
 
-    def __init__(self) -> None:
+    def __init__(self, deadline: float) -> None:
         super().__init__(trust_env=False)
         self._pool.close()
         self._pool = httpcore.ConnectionPool(
@@ -170,7 +215,7 @@ class _PinnedTransport(httpx.HTTPTransport):
             max_connections=4,
             http1=True,
             http2=False,
-            network_backend=_PinnedBackend(),
+            network_backend=_PinnedBackend(deadline),
         )
 
 
@@ -259,7 +304,7 @@ def fetch_page(url: str, timeout_seconds: float | None = None) -> FetchedPage:
     redirects: int = 0
     headers = {"User-Agent": settings.WEB_USER_AGENT, "Accept": "text/html,application/xhtml+xml;q=0.9,*/*;q=0.1",
                "Accept-Encoding": "identity"}
-    with httpx.Client(transport=_PinnedTransport(), follow_redirects=False, trust_env=False, headers=headers) as client:
+    with httpx.Client(transport=_PinnedTransport(deadline), follow_redirects=False, trust_env=False, headers=headers) as client:
         while True:
             outcome: _Outcome = _request_once(client, current, deadline)
             if outcome.status in settings.WEB_RETRY_STATUSES and not retried:
