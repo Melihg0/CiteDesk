@@ -148,7 +148,8 @@ async function readyViewer(frame, request) {
   return null;
 }
 
-// Aranacak metinler: önce eşleşen metnin tamamı, sonra baştan, ortadan ve sondan kısa parçalar
+// Aranacak metinler: önce eşleşen metnin tamamı, sonra baştan, ortadan ve sondan kısa parçalar. Kısa alıntıda son aday
+// anlamlı kelimelerin dizisidir (PDF.js herhangi birini arar): slaytta etiket ile sayı ayrı yerlere çizilince tam ifade bulunmaz
 function searchCandidates(text) {
   const words = text.split(/\s+/).filter(Boolean);
   if (!words.length) return [];
@@ -159,10 +160,15 @@ function searchCandidates(text) {
       candidates.push(words.slice(start, start + FRAGMENT_WORDS).join(" "));
     }
   }
-  return [...new Set(candidates)];
+  const unique = [...new Set(candidates)];
+  const terms = [...new Set(words.map((word) => word.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, ""))
+    .filter((word) => word.length >= 3 || /\d/.test(word)))];
+  if (words.length <= FRAGMENT_WORDS && terms.length > 1) unique.push(terms);
+  return unique;
 }
 
-// Tek bir metni arar; yalnızca istenen sayfada bulunduysa true
+// Tek bir metni (ya da kelime dizisini) arar; yalnızca istenen sayfada bulunduysa true. Kelime dizisinde yalnızca seçilen
+// eşleşme işaretlenir: sık geçen kelime başka sayfalarda da işaretlenip asıl yeri gölgelemesin
 function findOnPage(app, query, page) {
   return new Promise((resolve) => {
     const finish = (found) => {
@@ -178,7 +184,8 @@ function findOnPage(app, query, page) {
     app.eventBus.on("updatefindcontrolstate", onState);
     app.eventBus.dispatch("find", {
       source: window, type: "", query,
-      caseSensitive: false, entireWord: false, highlightAll: true, findPrevious: false, matchDiacritics: false,
+      caseSensitive: false, entireWord: false, highlightAll: typeof query === "string", findPrevious: false,
+      matchDiacritics: false,
     });
   });
 }
