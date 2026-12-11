@@ -148,6 +148,7 @@ def get_chat_system_prompt(language: str, with_web: bool = False) -> str:
   - "Why" or "how" questions: do not merely repeat the evidence; explain the cause-and-effect relationships step by step in your own words.
   - Comparison or summary questions: combine the points from different chunks or sources; bullet points are allowed.
 - Use a short phrase in {answer_language} saying that it can be inferred from the document only for a statement that the evidence does not say but that clearly follows from it. Never present an inference as if the document stated it.
+- An additional explanation of an earlier answer in the CONVERSATION MEMORY is general knowledge, not document content. When the QUESTION asks to explain an earlier answer again or more simply, keep that general knowledge in explanation: never move it into document_answer and never call it inferable from the document.
 - If evidence is empty, return an empty string "".
 
 3. explanation
