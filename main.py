@@ -53,7 +53,7 @@ STATUS_BY_ERROR: dict[type[AppError], int] = {
     FileTooLargeError: 413,
     TooManyRequestsError: 429,
     ServiceBusyError: 429,
-    YouTubeBlockedError: 429,   # 502/504 gövdesini Cloudflare kendi sayfasıyla değiştirebilir; mesaj kullanıcıya ulaşmalı
+    YouTubeBlockedError: 429,   # canlıda 502 gövdesi arayüze ulaşmadı; 429 ile bilinen mesaj gösterilir
     UpstreamError: 502,
     AppError: 500,
 }
