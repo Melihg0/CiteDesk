@@ -88,7 +88,7 @@ const MESSAGES = {
     "youtube_link": "YouTube'da aç ({time})",
 
     "pdf_only": "Yalnızca PDF yüklenebilir",
-    "file_too_large": "Dosya en fazla {limit} MB olabilir",
+    "file_too_large": "Dosya en fazla {limit} MB olabilir. PDF'i sıkıştırıp küçültün ya da parçalara bölüp tekrar yükleyin.",
     "upload_started": "Belge işleniyor",
     "upload_failed": "Yükleme başarısız",
 
@@ -275,7 +275,7 @@ const MESSAGES = {
     "youtube_link": "Open on YouTube ({time})",
 
     "pdf_only": "Only PDF files can be uploaded",
-    "file_too_large": "The file can be at most {limit} MB",
+    "file_too_large": "The file can be at most {limit} MB. Compress the PDF or split it into parts and upload again.",
     "upload_started": "Processing the document",
     "upload_failed": "Upload failed",
 

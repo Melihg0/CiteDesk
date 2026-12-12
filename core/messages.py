@@ -134,8 +134,8 @@ MESSAGES: dict[str, dict[str, str]] = {
         "en": "Password-protected PDFs cannot be uploaded; remove the password and try again.",
     },
     "file_too_large": {
-        "tr": "Dosya en fazla {limit} MB olabilir.",
-        "en": "The file can be at most {limit} MB.",
+        "tr": "Dosya en fazla {limit} MB olabilir. PDF'i sıkıştırıp küçültün ya da parçalara bölüp tekrar yükleyin.",
+        "en": "The file can be at most {limit} MB. Compress the PDF or split it into parts and upload again.",
     },
     "pdf_too_much_text": {
         "tr": "PDF'teki metin çok uzun (en fazla {limit} karakter); belgeyi bölüp yükleyin.",
