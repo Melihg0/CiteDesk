@@ -34,3 +34,6 @@ tests/
 
 # YouTube geçici ses dosyaları
 tmp_audio/
+
+# OCR dil dosyaları (resmi tesseract-ocr/tessdata_fast deposundan indirilir)
+tessdata/

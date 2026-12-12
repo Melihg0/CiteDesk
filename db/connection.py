@@ -53,6 +53,13 @@ def init_sqlite() -> None:
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
             )
         """)
+        # Taranmış sayfa içeren PDF'ler. page_numbers: NULL henüz okunmadı, JSON liste OCR ile okunan sayfalar
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS ocr_documents (
+                doc_id TEXT PRIMARY KEY REFERENCES documents (doc_id) ON DELETE CASCADE,
+                page_numbers TEXT
+            )
+        """)
         conn.execute("""
             CREATE TABLE IF NOT EXISTS chats (
                 chat_id TEXT PRIMARY KEY,

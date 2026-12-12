@@ -249,6 +249,29 @@ class Settings:
     PDF_COLUMN_GAP_POINTS: float = 40.0
     # Art arda en az bu kadar tek karakterli satır dikey yazı sayılır ve tek satıra birleştirilir
     PDF_VERTICAL_TEXT_MIN_LINES: int = 3
+    # Taranmış sayfaların okunması (services/sources/ocr.py): PyMuPDF'in içindeki Tesseract. Dil dosyaları
+    # (tessdata_fast) depoya girmez; dosya yoksa OCR kapalıdır ve metinsiz PDF yüklemede reddedilir
+    OCR_TESSDATA_DIR: str = os.getenv("OCR_TESSDATA_DIR", "tessdata")  # göreli yol proje köküne göre
+    OCR_LANGUAGE: str = "tur"
+    OCR_FALLBACK_LANGUAGE: str = "eng"
+    OCR_TURKISH_LETTERS: str = "ğışĞİŞ"
+    OCR_MIN_TURKISH_RATIO: float = 0.02     # ölçüm: Türkçe sayfada %6–9, İngilizce sayfada %0–0,4
+    OCR_LANGUAGE_MIN_LETTERS: int = 200     # dil kararı en az bu kadar harfli sayfada verilir
+    OCR_DPI: int = 200                      # 300'de doğruluk artmadı, bellek ~1,5 kat
+    OCR_MAX_PAGE_PIXELS: int = 8_000_000    # A4 200 dpi ~3,9 milyon; daha büyük sayfa düşük çözünürlükle okunur
+    # Sayfadaki tek görüntü bundan büyükse belge reddedilir: 33 MP renkli sayfada süreç 273 MB. 600 dpi A4 (~35 MP) geçer
+    OCR_MAX_IMAGE_PIXELS: int = 45_000_000
+    # Sayfa taranmış sayılır: kenar payları dışında bundan az metin VE görüntüler sayfanın en az bu oranını kaplıyor
+    OCR_MIN_BODY_CHARS: int = 30
+    OCR_MARGIN_RATIO: float = 0.12
+    OCR_MIN_IMAGE_COVERAGE: float = 0.5
+    OCR_MIN_WORDS: int = 3                  # daha az okunabilir kelime çıkan sayfa (fotoğraf, leke) metinsiz sayılır
+    # Süre: ölçüm yerelde 0,6–1,2 sn/sayfa; sunucu işlemcisi yavaş ve kısıtlanabilir
+    OCR_BASE_TIMEOUT_SECONDS: int = 60
+    OCR_SECONDS_PER_PAGE: int = 15          # toplam süre sınırı = taban + bu × sayfa sayısı
+    OCR_PAGE_TIMEOUT_SECONDS: int = 60      # tek sayfa (yalnızca Linux)
+    OCR_PROCESS_NICENESS: int = 10
+    OCR_MAX_PENDING_DOCUMENTS: int = 5      # OCR bekleyen/çalışan en fazla belge; dolunca taranmış PDF 429
     TITLE_MAX_CHARS: int = 200  # Belge başlığı (dosya adı) üst sınırı; modellere de bu başlık gider
     # Aynı anda tek yükleme işlenir, diğerleri sırada "processing" bekler: iki iş aynı günlük hakkı "yeter" göremez
     UPLOAD_MAX_PARALLEL_JOBS: int = 1

@@ -145,6 +145,18 @@ MESSAGES: dict[str, dict[str, str]] = {
         "tr": "Belge çok uzun: {count} parçaya bölündü, en fazla {limit} parça işlenebiliyor. Belgeyi bölüp ayrı ayrı yükleyin.",
         "en": "The document is too long: it was split into {count} parts, at most {limit} can be processed. Split it and upload the parts separately.",
     },
+    "pdf_ocr_timeout": {
+        "tr": "Taranmış sayfalar süre sınırı içinde okunamadı. Belgeyi bölüp ayrı ayrı yükleyin.",
+        "en": "The scanned pages could not be read within the time limit. Split the document and upload the parts separately.",
+    },
+    "pdf_ocr_failed": {
+        "tr": "Taranmış sayfalar okunamadı; dosya bozuk ya da görüntüleri çok büyük olabilir.",
+        "en": "The scanned pages could not be read; the file may be damaged or its images too large.",
+    },
+    "ocr_queue_full": {
+        "tr": "Şu an çok fazla taranmış belge okunuyor, lütfen birkaç dakika sonra tekrar deneyin.",
+        "en": "Too many scanned documents are being read, please try again in a few minutes.",
+    },
     "pdf_too_complex": {
         "tr": "PDF {seconds} saniyede okunamadı; dosya çok karmaşık ya da bozuk olabilir.",
         "en": "The PDF could not be read within {seconds} seconds; the file may be too complex or damaged.",

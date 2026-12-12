@@ -1,4 +1,5 @@
 """Yüklenmiş belgeler üzerindeki işlemler: listeleme, durum, PDF dosyası, silme ve yarım kalan işlerin temizliği."""
+import json
 import logging
 import os
 import threading
@@ -35,9 +36,11 @@ def get_document_status(doc_id: str, session_id: str, language: str) -> dict:
 def _with_error_text(document: dict, language: str) -> dict:
     """
     Kullanıcıya dönecek belgeyi kurar: kayıttaki hata mesajını (anahtar ve parametreler) okunacak metne çevirir,
-    YouTube belgesine video kimliğini, web belgesine sayfa adresini ekler.
+    YouTube belgesine video kimliğini, web belgesine sayfa adresini ekler; taranmış belgede OCR sayfalarını listeye çevirir.
     """
     shown: dict = dict(document)
+    if shown["ocr_pages"] is not None:
+        shown["ocr_pages"] = json.loads(shown["ocr_pages"])
     if shown["error_message"]:
         shown["error_message"] = decode_message(shown["error_message"], language)
     if shown["source_type"] == "youtube":

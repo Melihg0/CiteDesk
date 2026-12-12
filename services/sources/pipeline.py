@@ -23,17 +23,20 @@ from core.errors import (
 from core.messages import encode_message
 from db.documents import (
     count_documents_by_status,
+    count_pending_ocr_documents,
     find_document_by_location,
     mark_document_failed,
     mark_document_ready,
     save_document_record,
+    save_ocr_record,
+    set_ocr_pages,
     update_document_title,
 )
 from services.chat.document_summary import generate_initial_summary
 from services.embedding.service import generate_document_embeddings
 from services.sources.library import discard_failed_document
 from services.sources.chunking import chunk_timed_lines
-from services.sources.pdf import check_pdf, remove_pdf, save_uploaded_pdf
+from services.sources.pdf import check_pdf, extract_scanned_pdf, remove_pdf, save_uploaded_pdf, stop_pdf_processes
 from services.sources.source_types import ExtractedSource, SourceType
 from services.sources.web import check_web, chunk_web_parts, extract_web
 from services.sources.youtube import check_youtube, extract_youtube
@@ -44,8 +47,13 @@ from services.vector.qdrant import save_document_to_qdrant
 logger = logging.getLogger(__name__)
 
 
+def _extract_scanned(location: str, page_count: int) -> ExtractedSource:
+    pages, ocr_pages = extract_scanned_pdf(location, page_count)
+    return ExtractedSource(pages, ocr_pages=ocr_pages)
+
+
 SOURCE_TYPES: dict[str, SourceType] = {
-    "pdf": SourceType(check=check_pdf, extract=lambda path: ExtractedSource(check_pdf(path)[1])),
+    "pdf": SourceType(check=check_pdf, extract_scanned=_extract_scanned),
     "youtube": SourceType(
         check=check_youtube, extract=extract_youtube, chunk=chunk_timed_lines, empty_text_key="youtube_no_speech"
     ),
@@ -57,6 +65,8 @@ processing_executor = ThreadPoolExecutor(
     max_workers=settings.UPLOAD_MAX_PARALLEL_JOBS,
     thread_name_prefix="doc-ingest"
 )
+# Taranmış PDF'ler burada tek tek okunur (dakikalar sürebilir), sonra yukarıdaki sıraya geçer: metinli yüklemeler beklemez
+ocr_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="doc-ocr")
 # Sıra kontrolü ile 'processing' kaydının açılışı arasına başka yükleme girmesin (tek worker: süreç içi kilit yeter)
 _queue_lock = threading.Lock()
 
@@ -143,14 +153,18 @@ def find_existing_upload(session_id: str, source_type: str, location: str) -> di
 def submit_source(doc_id: str, session_id: str, source_type: str, title: str, location: str) -> dict:
     """
     İstek içindeki hızlı işleri yapar (türün kontrolü, chunk'lama, 'processing' kaydı), kalanını
-    arka plana verir ve yükleme cevabını döndürür. Sıra bu arada dolduysa TooManyRequestsError.
+    arka plana verir ve yükleme cevabını döndürür. Sıra (taranmış belgede OCR sırası) doluysa TooManyRequestsError.
     """
-    page_count, pages = SOURCE_TYPES[source_type].check(location)
+    source: SourceType = SOURCE_TYPES[source_type]
+    page_count, pages = source.check(location)
     chunks: list[dict] | None = None if pages is None else _chunk_pages(source_type, pages)
     chunk_count: int | None = None if chunks is None else len(chunks)
+    scanned: bool = pages is None and source.extract_scanned is not None
 
     with _queue_lock:
         _ensure_queue_has_room()   # istekteki ilk kontrolden sonra başka yüklemeler sırayı doldurmuş olabilir
+        if scanned and count_pending_ocr_documents() >= settings.OCR_MAX_PENDING_DOCUMENTS:
+            raise TooManyRequestsError("ocr_queue_full")
         save_document_record(
             doc_id=doc_id,
             session_id=session_id,
@@ -160,7 +174,12 @@ def submit_source(doc_id: str, session_id: str, source_type: str, title: str, lo
             page_count=page_count,
             chunk_count=chunk_count
         )
-    processing_executor.submit(process_document_in_background, doc_id, source_type, title, location, chunks)
+        if scanned:
+            save_ocr_record(doc_id)
+    if scanned:
+        ocr_executor.submit(read_scanned_in_background, doc_id, source_type, title, location, page_count)
+    else:
+        processing_executor.submit(process_document_in_background, doc_id, source_type, title, location, chunks)
 
     return {
         "status": settings.DOC_STATUS_PROCESSING,
@@ -201,6 +220,20 @@ def _adopt_extracted_title(doc_id: str, current_title: str, extracted_title: str
     return cleaned
 
 
+def read_scanned_in_background(doc_id: str, source_type: str, title: str, location: str, page_count: int) -> None:
+    """
+    OCR sırasının işi: metni çıkarır, OCR ile okunan sayfaları kaydeder, chunk'lar ve belgeyi ortak sıraya verir.
+    Hata olursa belge 'failed' olur.
+    """
+    try:
+        extracted: ExtractedSource = SOURCE_TYPES[source_type].extract_scanned(location, page_count)
+        set_ocr_pages(doc_id, extracted.ocr_pages or [])
+        chunks: list[dict] = _chunk_pages(source_type, extracted.parts)
+        processing_executor.submit(process_document_in_background, doc_id, source_type, title, location, chunks)
+    except Exception as error:
+        _fail_document(doc_id, error, None)
+
+
 def process_document_in_background(
         doc_id: str, source_type: str, title: str, location: str, chunks: list[dict] | None
 ) -> None:
@@ -223,9 +256,14 @@ def process_document_in_background(
         generate_initial_summary(doc_id, title, chunks)
         mark_document_ready(doc_id, used_model, target_collection, len(chunks))
     except Exception as error:
-        logger.exception(f"Belge işlenemedi (doc_id={doc_id})")
-        discard_failed_document(doc_id, written_collection)
-        mark_document_failed(doc_id, encode_failure(error))
+        _fail_document(doc_id, error, written_collection)
+
+
+def _fail_document(doc_id: str, error: Exception, written_collection: str | None) -> None:
+    """Arka planda işlenemeyen belgenin verisini siler, kaydını hata mesajıyla 'failed' yapar."""
+    logger.error(f"Belge işlenemedi (doc_id={doc_id})", exc_info=error)
+    discard_failed_document(doc_id, written_collection)
+    mark_document_failed(doc_id, encode_failure(error))
 
 
 def encode_failure(error: Exception) -> str:
@@ -248,4 +286,6 @@ def encode_failure(error: Exception) -> str:
 
 def shutdown_processing() -> None:
     """Sırada bekleyen işleri iptal eder; çalışan işler bitene kadar süreç kapanmaz."""
+    ocr_executor.shutdown(wait=False, cancel_futures=True)
+    stop_pdf_processes()
     processing_executor.shutdown(wait=False, cancel_futures=True)

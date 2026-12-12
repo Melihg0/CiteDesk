@@ -1,12 +1,13 @@
 """
-PDF kaynağı: diskteki adlandırma, boyut sınırlı kaydetme, dosya kontrolü ve metin çıkarma. Yüklemede dosya ayrı bir
-süreçte ayrıştırılır (python -m services.sources.pdf): MuPDF çalışırken GIL'i bırakmaz, kasıtlı karmaşık bir dosya
-sunucunun bütün isteklerini dondurabilir.
+PDF kaynağı: diskteki adlandırma, boyut sınırlı kaydetme, dosya kontrolü ve metin çıkarma (taranmış sayfalar OCR ile).
+Dosya ayrı bir süreçte ayrıştırılır (python -m services.sources.pdf): MuPDF çalışırken GIL'i bırakmaz, kasıtlı karmaşık
+bir dosya sunucunun bütün isteklerini dondurabilir; OCR'ın belleği de süreçle birlikte geri verilir.
 """
 import json
 import logging
 import os
 import re
+import signal
 import subprocess
 import sys
 import threading
@@ -19,6 +20,7 @@ import pymupdf
 
 from core.config import settings
 from core.errors import AppError, CostlyInputError, FileTooLargeError, InvalidInputError, TooManyRequestsError
+from services.sources.ocr import OcrReader, add_text_layer, is_ocr_available, page_needs_ocr
 
 logger = logging.getLogger(__name__)
 
@@ -26,7 +28,17 @@ PDF_SIGNATURE: bytes = b"%PDF-"
 PROJECT_ROOT: Path = Path(__file__).resolve().parents[2]
 CHECK_MODULE: str = "services.sources.pdf"
 # Alt süreçteki kontrolün ana süreçten aldığı sınırlar (testler çalışırken değiştirebilir)
-CHECK_LIMITS: tuple[str, ...] = ("MAX_PDF_PAGES", "MAX_PDF_TEXT_CHARS", "PDF_SIGNATURE_WINDOW_BYTES")
+CHECK_LIMITS: tuple[str, ...] = (
+    "MAX_PDF_PAGES", "MAX_PDF_TEXT_CHARS", "PDF_SIGNATURE_WINDOW_BYTES", "OCR_TESSDATA_DIR", "OCR_LANGUAGE",
+    "OCR_FALLBACK_LANGUAGE", "OCR_DPI", "OCR_MAX_PAGE_PIXELS", "OCR_MAX_IMAGE_PIXELS", "OCR_MIN_BODY_CHARS",
+    "OCR_MARGIN_RATIO", "OCR_MIN_IMAGE_COVERAGE", "OCR_PAGE_TIMEOUT_SECONDS", "OCR_PROCESS_NICENESS",
+)
+# OCR'lı kopyanın geçici adı: yazım bitince asıl dosyanın yerine geçer
+OCR_LAYER_SUFFIX: str = ".ocr"
+# Çalışan alt süreçler; sunucu kapanırken sonlandırılır
+_processes: set[subprocess.Popen] = set()
+_processes_lock = threading.Lock()
+_stopping = threading.Event()
 _check_slots = threading.BoundedSemaphore(settings.PDF_CHECK_MAX_PARALLEL)
 # Uygulamanın diske yazdığı dosya adı: <uuid4>.pdf
 STORED_NAME_PATTERN = re.compile(r"([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.pdf")
@@ -181,14 +193,22 @@ def extract_pages_from_pdf(pdf_path: str) -> list[dict]:
     return extracted_pages
 
 
-def check_pdf_in_process(pdf_path: str) -> tuple[int, list[dict]]:
+def _has_scanned_page(pdf_path: str) -> bool:
+    with _open_pdf(pdf_path) as doc:
+        return any(page_needs_ocr(page) for page in doc)
+
+
+def check_pdf_in_process(pdf_path: str) -> tuple[int, list[dict] | None]:
     """
     Geçerli PDF, sayfa sınırı ve okunabilir metin kontrolünü bu süreçte yapar (yalnızca alt süreç çağırır).
-    Sayfa sayısını ve çıkarılan sayfaları döndürür; uymayan dosyada InvalidInputError fırlatır.
+    Sayfa sayısını ve çıkarılan sayfaları döndürür; uymayan dosyada InvalidInputError fırlatır. Taranmış sayfa varsa
+    (ve OCR kullanılabiliyorsa) sayfalar None'dır: metni arka planda extract_scanned_pdf çıkarır.
     """
     page_count: int = get_pdf_page_count(pdf_path)
     if page_count > settings.MAX_PDF_PAGES:
         raise InvalidInputError("pdf_too_many_pages", limit=settings.MAX_PDF_PAGES, count=page_count)
+    if is_ocr_available() and _has_scanned_page(pdf_path):
+        return page_count, None
 
     pages: list[dict] = extract_pages_from_pdf(pdf_path)
     if not pages:
@@ -196,40 +216,148 @@ def check_pdf_in_process(pdf_path: str) -> tuple[int, list[dict]]:
     return page_count, pages
 
 
-def check_pdf(pdf_path: str) -> tuple[int, list[dict]]:
+def ocr_pdf_in_process(pdf_path: str) -> tuple[list[dict], list[int]]:
+    """
+    Bütün sayfaların metnini çıkarır; taranmış sayfalar OCR ile okunur ve asıl sayfanın üstüne görünmez metin yazılır
+    (yalnızca alt süreç çağırır). Sayfaları ve OCR ile okunan sayfa numaralarını döndürür. Metni olan sayfaların metni
+    extract_pages_from_pdf ile aynıdır.
+    """
+    pages: list[dict] = []
+    ocr_pages: list[int] = []
+    layered_path: str = pdf_path + OCR_LAYER_SUFFIX
+    layer_saved: bool = False
+    reader = OcrReader()
+    total_chars: int = 0
+    with _open_pdf(pdf_path) as doc:
+        for page_number, page in enumerate(doc, start=1):
+            text: str = _page_text(page)
+            if page_needs_ocr(page):
+                _set_page_alarm(settings.OCR_PAGE_TIMEOUT_SECONDS)
+                try:
+                    reading = reader.read(page)
+                except Exception:  # güvenilmeyen görüntü ya da bozuk dil dosyası
+                    raise InvalidInputError("pdf_ocr_failed") from None
+                # Sayfada kalan az metinden (imza yazısı vb.) kısa bir okuma onun yerine geçmez
+                if reading and len(reading.text.strip()) > len(text.strip()):
+                    text = reading.text
+                    ocr_pages.append(page_number)
+                    with suppress(Exception):  # metin katmanı isteğe bağlı: yazılamazsa sayfa işaretlenemez
+                        add_text_layer(page, reading)
+                pymupdf.TOOLS.store_shrink(100)  # görüntü önbelleği sayfadan sayfaya birikmesin
+                _set_page_alarm(0)
+            total_chars += len(text)
+            if total_chars > settings.MAX_PDF_TEXT_CHARS:
+                raise InvalidInputError("pdf_too_much_text", limit=settings.MAX_PDF_TEXT_CHARS)
+            if text.strip():
+                pages.append({"page_number": page_number, "text": text})
+        if ocr_pages:
+            with suppress(Exception):
+                doc.save(layered_path, garbage=1, deflate=True)
+                layer_saved = True
+    if not pages:
+        raise InvalidInputError("pdf_no_text")
+    if layer_saved:
+        with suppress(OSError):  # yazılamazsa asıl dosya kalır
+            os.replace(layered_path, pdf_path)
+    return pages, ocr_pages
+
+
+def check_pdf(pdf_path: str) -> tuple[int, list[dict] | None]:
     """
     Yükleme isteği içindeki kontrol: check_pdf_in_process'i süre sınırlı bir alt süreçte çalıştırır. Sayfa sayısını
-    ve çıkarılan sayfaları döndürür. Uymayan dosyada InvalidInputError; süre aşılırsa CostlyInputError (yükleme hakkı
-    geri verilmez); boş kontrol yeri beklenen sürede açılmazsa TooManyRequestsError.
+    ve çıkarılan sayfaları (taranmış belgede None) döndürür. Uymayan dosyada InvalidInputError; süre aşılırsa
+    CostlyInputError (yükleme hakkı geri verilmez); boş kontrol yeri beklenen sürede açılmazsa TooManyRequestsError.
     """
     if not _check_slots.acquire(timeout=settings.PDF_CHECK_WAIT_SECONDS):
         raise TooManyRequestsError("upload_queue_full")
     try:
-        result: dict = _run_check_process(pdf_path)
+        returncode, output = _run_child(pdf_path, "check", settings.PDF_CHECK_TIMEOUT_SECONDS)
     finally:
         _check_slots.release()
-    if "error" in result:
-        raise InvalidInputError(result["error"], **result["params"])
+    if returncode is None:
+        logger.warning(f"PDF kontrolü süre sınırını aştı ({os.path.basename(pdf_path)})")
+        raise CostlyInputError("pdf_too_complex", seconds=settings.PDF_CHECK_TIMEOUT_SECONDS)
+    result: dict = _read_result(pdf_path, returncode, output, "pdf_unreadable")
     return result["page_count"], result["pages"]
 
 
-def _run_check_process(pdf_path: str) -> dict:
-    """Kontrol alt sürecini başlatır, süre aşılırsa öldürür ve JSON sonucunu döndürür."""
-    limits: dict = {name: getattr(settings, name) for name in CHECK_LIMITS}
-    command: list[str] = [sys.executable, "-m", CHECK_MODULE, os.path.abspath(pdf_path), json.dumps(limits)]
+def extract_scanned_pdf(pdf_path: str, page_count: int) -> tuple[list[dict], list[int]]:
+    """
+    Taranmış sayfalı PDF'in metnini ayrı süreçte çıkarır (arka plan; aynı anda kaç tane çalışacağını çağıran belirler).
+    Süre sınırı sayfa sayısıyla büyür. Sayfaları ve OCR ile okunan sayfa numaralarını döndürür; süre aşımı, süreç
+    çökmesi ve metin çıkmaması InvalidInputError'dır.
+    """
+    timeout: float = settings.OCR_BASE_TIMEOUT_SECONDS + settings.OCR_SECONDS_PER_PAGE * page_count
     try:
-        completed = subprocess.run(
-            command, cwd=PROJECT_ROOT, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL, timeout=settings.PDF_CHECK_TIMEOUT_SECONDS, check=False,
-        )
+        returncode, output = _run_child(pdf_path, "ocr", timeout)
+    finally:
+        with suppress(OSError):
+            os.remove(pdf_path + OCR_LAYER_SUFFIX)
+    if _stopping.is_set():
+        raise InvalidInputError("processing_interrupted")
+    # SIGALRM ile ölen süreç: tek sayfa OCR_PAGE_TIMEOUT_SECONDS'ı aştı
+    if returncode is None or returncode == -getattr(signal, "SIGALRM", 14):
+        logger.warning(f"OCR süre sınırını aştı ({os.path.basename(pdf_path)})")
+        raise InvalidInputError("pdf_ocr_timeout")
+    result: dict = _read_result(pdf_path, returncode, output, "pdf_ocr_failed")
+    return result["pages"], result["ocr_pages"]
+
+
+def stop_pdf_processes() -> None:
+    """Sunucu kapanırken çalışan PDF alt süreçlerini sonlandırır (dakikalar süren OCR kapanışı bekletmesin)."""
+    _stopping.set()
+    with _processes_lock:
+        for process in _processes:
+            process.kill()
+
+
+def _run_child(pdf_path: str, mode: str, timeout_seconds: float) -> tuple[int | None, bytes]:
+    """
+    PDF alt sürecini başlatır ve (çıkış kodu, stdout) döndürür; süre aşılırsa süreç öldürülür ve çıkış kodu None olur.
+    """
+    limits: dict = {name: getattr(settings, name) for name in CHECK_LIMITS}
+    command: list[str] = [sys.executable, "-m", CHECK_MODULE, os.path.abspath(pdf_path), json.dumps(limits), mode]
+    process = subprocess.Popen(
+        command, cwd=PROJECT_ROOT, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+        env={**os.environ, "OMP_THREAD_LIMIT": "1"},  # Tesseract tek çekirdek kullansın, sohbete yer kalsın
+    )
+    with _processes_lock:
+        _processes.add(process)
+    try:
+        output, _ = process.communicate(timeout=timeout_seconds)
+        return process.returncode, output
     except subprocess.TimeoutExpired:
-        logger.warning(f"PDF kontrolü süre sınırını aştı ({os.path.basename(pdf_path)})")
-        raise CostlyInputError("pdf_too_complex", seconds=settings.PDF_CHECK_TIMEOUT_SECONDS) from None
-    if completed.returncode == 0:
+        process.kill()
+        process.communicate()
+        return None, b""
+    finally:
+        with _processes_lock:
+            _processes.discard(process)
+        if process.poll() is None:
+            process.kill()
+
+
+def _read_result(pdf_path: str, returncode: int, output: bytes, failure_key: str) -> dict:
+    """Alt sürecin JSON sonucunu okur; süreç başarısızsa failure_key, girdi hatasında sürecin bildirdiği hata."""
+    result: dict | None = None
+    if returncode == 0:
         with suppress(ValueError):
-            return json.loads(completed.stdout)
-    logger.warning(f"PDF kontrol süreci başarısız ({os.path.basename(pdf_path)}): çıkış kodu {completed.returncode}")
-    raise InvalidInputError("pdf_unreadable")
+            result = json.loads(output)
+    if result is None:
+        logger.warning(f"PDF süreci başarısız ({os.path.basename(pdf_path)}): çıkış kodu {returncode}")
+        raise InvalidInputError(failure_key)
+    if "error" in result:
+        raise InvalidInputError(result["error"], **result["params"])
+    return result
+
+
+def _set_page_alarm(seconds: int) -> None:
+    """
+    Linux'ta süresi dolunca alt süreci çekirdek sonlandırır (varsayılan SIGALRM davranışı; C kodu çalışırken de
+    işler). 0 iptal eder. Windows'ta yoktur: orada yalnızca toplam süre sınırı vardır.
+    """
+    if hasattr(signal, "alarm"):
+        signal.alarm(seconds)
 
 
 def _prefer_oom_kill() -> None:
@@ -238,10 +366,11 @@ def _prefer_oom_kill() -> None:
         file.write("1000")
 
 
-def _run_check_child(pdf_path: str, limits_json: str) -> None:
+def _run_child_process(pdf_path: str, limits_json: str, mode: str) -> None:
     """
-    Alt süreç girişi: sınırları ana süreçten alır, kontrolü yapar ve sonucu JSON olarak gerçek stdout'a yazar
-    ({"page_count", "pages"} ya da {"error", "params"}). MuPDF uyarılarını stdout'a yazdığı için stdout boşa yönlenir.
+    Alt süreç girişi: sınırları ana süreçten alır, kontrolü ("check") ya da OCR'lı metin çıkarmayı ("ocr") yapar ve
+    sonucu JSON olarak gerçek stdout'a yazar ({"page_count", "pages"}, {"pages", "ocr_pages"} ya da
+    {"error", "params"}). MuPDF uyarılarını stdout'a yazdığı için stdout boşa yönlenir.
     """
     result_stream = os.fdopen(os.dup(sys.stdout.fileno()), "w", encoding="ascii")
     os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
@@ -250,8 +379,14 @@ def _run_check_child(pdf_path: str, limits_json: str) -> None:
         if name in CHECK_LIMITS:
             setattr(settings, name, value)
     try:
-        page_count, pages = check_pdf_in_process(pdf_path)
-        result: dict = {"page_count": page_count, "pages": pages}
+        if mode == "ocr":
+            if hasattr(os, "nice"):
+                os.nice(settings.OCR_PROCESS_NICENESS)  # sohbet istekleri işlemcide öne geçsin
+            pages, ocr_pages = ocr_pdf_in_process(pdf_path)
+            result: dict = {"pages": pages, "ocr_pages": ocr_pages}
+        else:
+            page_count, checked_pages = check_pdf_in_process(pdf_path)
+            result = {"page_count": page_count, "pages": checked_pages}
     except AppError as error:
         result = {"error": error.message_key, "params": error.params}
     result_stream.write(json.dumps(result, ensure_ascii=True))
@@ -259,4 +394,4 @@ def _run_check_child(pdf_path: str, limits_json: str) -> None:
 
 
 if __name__ == "__main__":
-    _run_check_child(sys.argv[1], sys.argv[2])
+    _run_child_process(sys.argv[1], sys.argv[2], sys.argv[3])

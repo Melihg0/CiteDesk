@@ -1,6 +1,11 @@
-"""documents tablosunun sorguları."""
+"""documents tablosunun (ve taranmış belgelerin ocr_documents satırlarının) sorguları."""
+import json
+
 from core.config import settings
 from db.connection import get_db_connection
+
+# Belge okunurken eklenen sütun: taranmış sayfası olmayan belgede NULL, diğerinde OCR ile okunan sayfaların JSON listesi
+OCR_PAGES_COLUMN: str = "CASE WHEN o.doc_id IS NULL THEN NULL ELSE COALESCE(o.page_numbers, '[]') END AS ocr_pages"
 
 
 def save_document_record(
@@ -42,6 +47,33 @@ def save_document_record(
             )
         )
         conn.commit()
+
+
+def save_ocr_record(doc_id: str) -> None:
+    """Belgeyi taranmış (OCR bekliyor) olarak işaretler."""
+    with get_db_connection() as conn:
+        conn.execute("INSERT INTO ocr_documents (doc_id) VALUES (?)", (doc_id,))
+        conn.commit()
+
+
+def set_ocr_pages(doc_id: str, page_numbers: list[int]) -> None:
+    """OCR ile okunan sayfa numaralarını yazar."""
+    with get_db_connection() as conn:
+        conn.execute("UPDATE ocr_documents SET page_numbers = ? WHERE doc_id = ?", (json.dumps(page_numbers), doc_id))
+        conn.commit()
+
+
+def count_pending_ocr_documents() -> int:
+    """OCR sırasında bekleyen ya da okunmakta olan belge sayısını döndürür."""
+    with get_db_connection() as conn:
+        row = conn.execute(
+            """
+            SELECT COUNT(*) AS total FROM ocr_documents JOIN documents USING (doc_id)
+            WHERE status = ? AND page_numbers IS NULL
+            """,
+            (settings.DOC_STATUS_PROCESSING,)
+        ).fetchone()
+        return row["total"]
 
 
 def mark_document_ready(doc_id: str, embedding_model: str, qdrant_collection: str, chunk_count: int) -> None:
@@ -135,12 +167,12 @@ def list_documents(session_id: str) -> list[dict]:
     """Oturumun tüm belgelerini (her durumdakileri) en yeni üstte olacak şekilde döndürür."""
     with get_db_connection() as conn:
         rows = conn.execute(
-            """
+            f"""
             SELECT doc_id, title, source_type, source_path_or_url, status, error_message, qdrant_collection,
-                   page_count, chunk_count
-            FROM documents
+                   page_count, chunk_count, {OCR_PAGES_COLUMN}
+            FROM documents LEFT JOIN ocr_documents o USING (doc_id)
             WHERE session_id = ?
-            ORDER BY created_at DESC, rowid DESC
+            ORDER BY created_at DESC, documents.rowid DESC
             """,
             (session_id,)
         ).fetchall()
@@ -169,8 +201,9 @@ def get_documents_by_ids(doc_ids: list[str], session_id: str) -> list[dict]:
                 error_message,
                 page_count,
                 chunk_count,
-                created_at
-            FROM documents
+                created_at,
+                {OCR_PAGES_COLUMN}
+            FROM documents LEFT JOIN ocr_documents o USING (doc_id)
             WHERE session_id = ? AND doc_id IN ({placeholders})
             """,
             (session_id, *doc_ids)

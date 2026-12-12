@@ -305,17 +305,19 @@ function renderDocuments() {
     const selected = state.selected.has(doc.doc_id);
     const video = doc.source_type === "youtube";
     const web = doc.source_type === "web";
+    const scanning = processing && doc.ocr_pages?.length === 0;
+    const ocr = !processing && doc.ocr_pages?.length > 0;
     const sub = processing
-      ? t(video ? "doc_processing_video" : web ? "doc_processing_web" : "doc_processing")
-      : [doc.page_count && plural("pages", doc.page_count), doc.chunk_count && plural("chunks", doc.chunk_count)]
-        .filter(Boolean).join(" · ");
+      ? t(scanning ? "doc_processing_scan" : video ? "doc_processing_video" : web ? "doc_processing_web" : "doc_processing")
+      : [doc.page_count && plural("pages", doc.page_count), doc.chunk_count && plural("chunks", doc.chunk_count),
+        ocr && t("doc_ocr_badge")].filter(Boolean).join(" · ");
     const ineligible = isLegal() && !legalEligible(doc);
     const li = el("li", `doc${selected ? " selected" : ""}${processing ? " processing" : ""}${ineligible ? " ineligible" : ""}`);
     li.innerHTML = `
       <span class="doc-check"><i data-lucide="${processing ? "loader-circle" : "check"}"></i></span>
       <div class="doc-meta">
         <div class="doc-title" title="${escapeHtml(doc.title)}">${escapeHtml(doc.title)}</div>
-        <div class="doc-sub">${escapeHtml(sub)}</div>
+        <div class="doc-sub"${ocr ? ` title="${escapeHtml(t("ocr_note"))}"` : ""}>${escapeHtml(sub)}</div>
       </div>
       ${processing ? "" : `<button class="doc-open" type="button" title="${t(video ? "doc_open_video" : web ? "doc_open_web" : "doc_open")}"><i data-lucide="eye"></i></button>
       <button class="doc-open row-delete" type="button" title="${t("doc_delete")}"><i data-lucide="trash-2"></i></button>`}`;
@@ -457,8 +459,9 @@ async function uploadFile(file) {
   try {
     const result = await api("/api/documents/upload-pdf", { method: "POST", body: form });
     state.statusById[result.doc_id] = "processing";
-    toast("info", t("upload_started"),
-      `${result.title} · ${plural("pages", result.total_pages)}, ${plural("chunks", result.total_chunks)}`);
+    // Taranmış belgede parça sayısı henüz belli değil
+    const detail = result.total_chunks === null ? t("upload_scanned") : plural("chunks", result.total_chunks);
+    toast("info", t("upload_started"), `${result.title} · ${plural("pages", result.total_pages)}, ${detail}`);
     await loadDocuments();
   } catch (error) {
     toast("error", t("upload_failed"), error.message);
@@ -668,6 +671,10 @@ function buildAnalysis(view) {
     bubble.appendChild(el("div", "web-note", `<i data-lucide="triangle-alert"></i><span>${t("legal_partial")}</span>`));
   }
 
+  if (doc?.ocr_pages?.length) {
+    bubble.appendChild(el("p", "ocr-note", `<i data-lucide="scan-text"></i><span>${t("ocr_note")}</span>`));
+  }
+
   const parties = analysis.parties.map((party) =>
     `<li><b>${escapeHtml(party.name)}</b><span>${escapeHtml(party.role)}</span></li>`).join("");
   bubble.appendChild(el("div", "legal-section", `<h4>${t("legal_parties")}</h4><ul class="legal-parties">${parties}</ul>`));
@@ -795,6 +802,12 @@ function quoteSet(evidence) {
     quotes: new Set(evidence.map((item) => item.quote.trim())),
     pages: new Set(evidence.map((item) => `${item.doc_id}|${item.location}`)),
   };
+}
+
+// Kanıtlardan biri OCR ile okunan bir sayfadansa "rakamları kontrol edin" notu; değilse null
+function ocrNote(evidence) {
+  const fromScan = evidence.some((item) => findDocument(item.doc_id)?.ocr_pages?.includes(item.location));
+  return fromScan ? el("p", "ocr-note", `<i data-lucide="scan-text"></i><span>${t("ocr_note")}</span>`) : null;
 }
 
 // match_text: alıntının belgedeki asıl yazımı (PDF içinde bu aranır)
@@ -929,6 +942,8 @@ function buildAnswer({ data, previousQuotes }, isLast) {
     });
     bubble.appendChild(box);
   }
+  const note = ocrNote(data.evidence);
+  if (note) bubble.appendChild(note);
 
   if (data.web_answer) bubble.appendChild(buildWebSection(data));
   if (data.web_notice) {

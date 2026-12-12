@@ -345,6 +345,7 @@ class DocumentStatusResponse(BaseModel):
     chunk_count: Optional[int] = None
     video_id: Optional[str] = None  # yalnızca YouTube belgesinde: gömülü oynatıcı ve bağlantı için
     source_url: Optional[str] = None  # yalnızca web belgesinde: sayfanın adresi (kanıt bağlantısı için)
+    ocr_pages: Optional[list[int]] = None  # yalnızca taranmış sayfalı PDF'te: OCR ile okunan sayfalar (okunana dek boş)
 
 
 class YouTubeUploadRequest(BaseModel):
