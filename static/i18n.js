@@ -216,7 +216,7 @@ const MESSAGES = {
     "guide_use_4_title": "Kaynağa bakma",
     "guide_use_4_text": "Kaynak kartına tıklayın; alıntının geçtiği sayfa işaretli olarak açılır.",
 
-    "guide_read_title": "Cevabı nasıl okurum?",
+    "guide_read_title": "Cevap nasıl okunur?",
     "guide_read_1_title": "Cevap",
     "guide_read_1_text": "Belgedeki cümlelere dayanan cevap.",
     "guide_read_2_title": "Kaynaklar",
@@ -455,7 +455,7 @@ const MESSAGES = {
     "guide_use_4_title": "Checking the source",
     "guide_use_4_text": "Click a source card; the page it comes from opens with the quote marked.",
 
-    "guide_read_title": "How do I read an answer?",
+    "guide_read_title": "How to read an answer",
     "guide_read_1_title": "The answer",
     "guide_read_1_text": "An answer based on sentences from your document.",
     "guide_read_2_title": "Sources",
