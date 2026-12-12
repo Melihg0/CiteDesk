@@ -70,6 +70,11 @@ function icons() {
   if (window.lucide) window.lucide.createIcons();
 }
 
+// Başlığın yanındaki küçük "i": guide.js dokununca ya da üstüne gelince kısa açıklamayı gösterir
+function infoTip(key) {
+  return `<button class="info-tip" type="button" data-tip-key="${key}" aria-expanded="false" aria-label="${escapeHtml(t("guide_info_label"))}"><i data-lucide="info"></i></button>`;
+}
+
 function el(tag, className, html) {
   const node = document.createElement(tag);
   if (className) node.className = className;
@@ -533,6 +538,7 @@ function renderEmptyState() {
       ${hasSelection ? `<div class="suggestions">${SUGGESTIONS.map((s) =>
         `<button class="suggestion" type="button" data-key="${s.key}"><i data-lucide="${s.icon}"></i>${escapeHtml(t(s.key))}</button>`).join("")}</div>`
       : `<div class="features">${feature("badge-check", "quote")}${feature("file-search", "page")}${feature("languages", "language")}</div>`}
+      <button class="guide-link" type="button" data-guide-open><i data-lucide="circle-help"></i>${t("guide_link")}</button>
     </div>`;
   els.thread.querySelectorAll(".suggestion").forEach((b) =>
     b.addEventListener("click", () => sendMessage(t(b.dataset.key))));
@@ -837,7 +843,7 @@ function buildCompactEvidence(evidence) {
 function buildWebSection(data) {
   const section = el("div", "web-answer");
   section.appendChild(el("div", "web-answer-head",
-    `<i data-lucide="globe"></i>${t("web_head")} <small>${t("web_head_note")}</small>`));
+    `<i data-lucide="globe"></i>${t("web_head")} <small>${t("web_head_note")}</small>${infoTip("guide_read_3_text")}`));
   section.appendChild(el("div", "prose", renderMarkdown(data.web_answer)));
   if (!data.web_evidence.length) return section;
   const box = el("div", "evidence");
@@ -897,7 +903,7 @@ function buildAnswer({ data, previousQuotes }, isLast) {
     bubble.appendChild(buildCompactEvidence(data.evidence));
   } else if (count) {
     const box = el("div", "evidence");
-    box.appendChild(el("div", "evidence-head", `<i data-lucide="quote"></i>${t("sources")}`));
+    box.appendChild(el("div", "evidence-head", `<i data-lucide="quote"></i>${t("sources")}${infoTip("guide_read_2_text")}`));
     data.evidence.forEach((item, index) => {
       const card = el("button", "ev-card");
       card.type = "button";
@@ -953,7 +959,7 @@ function buildAnswer({ data, previousQuotes }, isLast) {
   if (data.explanation) {
     const explain = el("div", "explain");
     explain.innerHTML = `
-      <div class="explain-head"><i data-lucide="lightbulb"></i>${t("explanation_head")} <small>${t("explanation_note")}</small></div>
+      <div class="explain-head"><i data-lucide="lightbulb"></i>${t("explanation_head")} <small>${t("explanation_note")}</small>${infoTip("guide_read_4_text")}</div>
       <div class="prose">${renderMarkdown(data.explanation)}</div>`;
     bubble.appendChild(explain);
   }
@@ -1061,6 +1067,7 @@ function newChat() {
 async function switchLanguage(language) {
   if (language === uiLanguage) return;
   setLanguage(language);
+  document.dispatchEvent(new CustomEvent("citedesk:language"));   // guide.js: açık rehber ve not yeni dille çizilir
   renderDocuments();   // seçili belge çipleri ve boş durum da yeniden çizilir
   renderChats();
   renderQuota();
