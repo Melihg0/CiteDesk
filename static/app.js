@@ -7,6 +7,11 @@ const MAX_FILE_MB = 20;        // backend MAX_UPLOAD_BYTES
 const POLL_MS = 3000;          // işlenen belge varken listenin yenilenme aralığı
 const SIDEBAR_KEY = "citedesk.sidebar";  // sol kenar tercihi (localStorage)
 const WEB_KEY = "citedesk.web";          // "Web'de de ara" tercihi (localStorage)
+// Tarayıcı saklamayı engelliyorsa (ör. çerezler kapalı) tercihler hatasız atlanır, uygulama yine açılır
+const storage = {
+  get(key) { try { return localStorage.getItem(key); } catch { return null; } },
+  set(key, value) { try { localStorage.setItem(key, value); } catch { return; } },
+};
 const LEGAL_SOURCE_TYPES = ["pdf", "web"];  // backend LEGAL_SOURCE_TYPES
 const ANALYSIS_POLL_MS = 3000;              // hukuk analizi hazırlanırken durumun sorulma aralığı
 const LEVEL_KEYS = { low: "level_low", medium: "level_medium", high: "level_high" };  // risk ve bayrak önemi
@@ -37,7 +42,7 @@ const state = {
   session: null,          // GET /api/session (kalan haklar)
   pollTimer: null,
   viewer: { docId: null, title: "", page: null, searchText: "", language: null, kind: null },
-  sidebarCollapsed: localStorage.getItem(SIDEBAR_KEY) === "collapsed",  // kullanıcının kalıcı tercihi
+  sidebarCollapsed: storage.get(SIDEBAR_KEY) === "collapsed",  // kullanıcının kalıcı tercihi
   sidebarBeforeViewer: null,   // PDF açılmadan önceki kenar durumu (panel kapanınca geri dönülür)
 };
 
@@ -1285,7 +1290,7 @@ function applySidebar() {
 function toggleSidebar() {
   state.sidebarCollapsed = !state.sidebarCollapsed;
   if (!els.app.classList.contains("viewer-open")) {
-    localStorage.setItem(SIDEBAR_KEY, state.sidebarCollapsed ? "collapsed" : "open");
+    storage.set(SIDEBAR_KEY, state.sidebarCollapsed ? "collapsed" : "open");
   } else {
     state.sidebarBeforeViewer = state.sidebarCollapsed;  // panel kapanınca kullanıcının son seçimi kalsın
   }
@@ -1301,8 +1306,8 @@ els.input.addEventListener("keydown", (event) => {
   }
 });
 els.send.addEventListener("click", () => sendMessage());
-els.webToggle.checked = localStorage.getItem(WEB_KEY) === "on";
-els.webToggle.addEventListener("change", () => localStorage.setItem(WEB_KEY, els.webToggle.checked ? "on" : "off"));
+els.webToggle.checked = storage.get(WEB_KEY) === "on";
+els.webToggle.addEventListener("change", () => storage.set(WEB_KEY, els.webToggle.checked ? "on" : "off"));
 els.newChat.addEventListener("click", newChat);
 els.modeButtons.forEach((button) => button.addEventListener("click", () => setMode(button.dataset.mode)));
 els.viewerClose.addEventListener("click", closeViewer);

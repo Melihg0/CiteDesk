@@ -9,30 +9,32 @@
   const MARGIN = 12;                        // kutuların ekran kenarından en az uzaklığı
   const SPOT_PADDING = 6;                   // aydınlatılan yerin çevresindeki pay
   const RESIZE_DELAY_MS = 150;
+  const OPEN_GUARD_MS = 450;               // açılış tıklamasının (çift tıklama) pencereyi hemen kapatmaması için
 
-  // Her adım: başlık/metin anahtarı, simge, isteğe bağlı görsel (dosya adı + yerleşim), gerçek ekranda aydınlatılacak yer
+  // Her adım: başlık/metin anahtarı, simge, isteğe bağlı görsel (dosya adı), gerçek ekranda aydınlatılacak yer
   // (CSS seçicileri; hepsi görünüyorsa aydınlatılır, görünmüyorsa görselli kart gösterilir) ve görseldeki işaret numarası
   const ADD_TARGETS = ["#dropzone", "#ytForm", "#webForm"];
+  const LINK_TARGETS = ["#ytForm", "#webForm"];
   const SECTIONS = [
-    { icon: "mouse-pointer-click", title: "guide_use_title", desc: "guide_use_desc", steps: [
-      { title: "guide_use_1_title", text: "guide_use_1_text", icon: "cloud-upload", image: "add", layout: "side", target: ADD_TARGETS },
-      { title: "guide_use_2_title", text: "guide_use_2_text", icon: "files", image: "select", layout: "side", target: [".tabs", "#docList"], tab: "docs" },
-      { title: "guide_use_3_title", text: "guide_use_3_text", icon: "messages-square", image: "ask", layout: "top", target: ["#composerBox"] },
-      { title: "guide_use_4_title", text: "guide_use_4_text", icon: "quote", image: "source", layout: "top" },
+    { icon: "mouse-pointer-click", title: "guide_use_title", steps: [
+      { title: "guide_use_1_title", text: "guide_use_1_text", icon: "cloud-upload", image: "add", target: ADD_TARGETS },
+      { title: "guide_use_2_title", text: "guide_use_2_text", icon: "files", image: "select", target: [".tabs", "#docList"], tab: "docs" },
+      { title: "guide_use_3_title", text: "guide_use_3_text", icon: "messages-square", image: "ask", target: ["#composerBox"] },
+      { title: "guide_use_4_title", text: "guide_use_4_text", icon: "quote", image: "source" },
     ] },
-    { icon: "badge-check", title: "guide_read_title", desc: "guide_read_desc", steps: [
-      { title: "guide_read_1_title", text: "guide_read_1_text", icon: "badge-check", image: "answer", layout: "side", marker: 1 },
-      { title: "guide_read_2_title", text: "guide_read_2_text", icon: "quote", image: "answer", layout: "side", marker: 2 },
-      { title: "guide_read_3_title", text: "guide_read_3_text", icon: "globe", image: "answer", layout: "side", marker: 3 },
-      { title: "guide_read_4_title", text: "guide_read_4_text", icon: "lightbulb", image: "answer", layout: "side", marker: 4 },
+    { icon: "badge-check", title: "guide_read_title", steps: [
+      { title: "guide_read_1_title", text: "guide_read_1_text", icon: "badge-check", image: "read-answer", marker: 1 },
+      { title: "guide_read_2_title", text: "guide_read_2_text", icon: "quote", image: "read-sources", marker: 2 },
+      { title: "guide_read_3_title", text: "guide_read_3_text", icon: "globe", image: "read-web", marker: 3 },
+      { title: "guide_read_4_title", text: "guide_read_4_text", icon: "lightbulb", image: "read-explain", marker: 4 },
       { title: "guide_read_5_title", text: "guide_read_5_text", icon: "scan-text" },
     ] },
-    { icon: "scale", title: "guide_legal_title", desc: "guide_legal_desc", steps: [
+    { icon: "scale", title: "guide_legal_title", steps: [
       { title: "guide_legal_1_title", text: "guide_legal_1_text", icon: "scale", target: ['.mode-switch [data-mode="legal"]'] },
-      { title: "guide_legal_2_title", text: "guide_legal_2_text", icon: "shield-alert", image: "legal", layout: "side" },
+      { title: "guide_legal_2_title", text: "guide_legal_2_text", icon: "shield-alert", image: "legal" },
     ] },
-    { icon: "layers", title: "guide_more_title", desc: "guide_more_desc", steps: [
-      { title: "guide_more_1_title", text: "guide_more_1_text", icon: "circle-play", image: "add", layout: "side", target: ADD_TARGETS },
+    { icon: "layers", title: "guide_more_title", steps: [
+      { title: "guide_more_1_title", text: "guide_more_1_text", icon: "circle-play", image: "links", target: LINK_TARGETS },
       { title: "guide_more_2_title", text: "guide_more_2_text", icon: "scan-text" },
       { title: "guide_more_3_title", text: "guide_more_3_text", icon: "clock" },
     ] },
@@ -40,6 +42,7 @@
 
   const guide = { open: false, section: null, step: 0 };
   let root, dim, spot, card, head, body, foot, note, pop, popButton, popPinned = false;
+  let openedAt = 0, scrollFrame = 0;
   const helpButton = document.getElementById("helpBtn");
   const appRoot = document.getElementById("app");
 
@@ -63,6 +66,8 @@
 
   // Seçicilerin birleşik kutusu; hepsi görünür ve ekranın içindeyse döner, değilse null
   function targetRect(selectors) {
+    const viewer = document.getElementById("viewer");
+    if (document.querySelector(".app.viewer-open") && viewer && getComputedStyle(viewer).position === "fixed") return null;   // telefonda panel her şeyi örter
     let box = null;
     for (const selector of selectors) {
       const node = document.querySelector(selector);
@@ -95,7 +100,7 @@
     root.append(dim, spot, card);
     document.body.appendChild(root);
     root.addEventListener("click", (event) => {
-      if (event.target === root) closeGuide();
+      if (event.target === root && performance.now() - openedAt > OPEN_GUARD_MS) closeGuide();
       const lang = event.target.closest("[data-guide-lang]");
       if (lang) {
         switchLanguage(lang.dataset.guideLang);   // app.js: sayfa ve açık rehber yeni dille çizilir
@@ -114,7 +119,9 @@
   }
 
   function openGuide(sectionIndex = null) {
+    if (guide.open) return;
     if (!root) buildRoot();
+    openedAt = performance.now();
     hidePop();
     hideNote();
     markSeen();
@@ -139,7 +146,7 @@
     <button class="guide-close" type="button" data-guide-action="close" aria-label="${escapeHtml(t("guide_close"))}"><i data-lucide="x"></i></button>`;
 
   function resetCardPlace() {
-    card.classList.remove("placed", "spot", "media-side", "media-top", "has-media");
+    card.classList.remove("placed", "spot", "media-side", "media-top", "has-media", "menu");
     card.style.left = card.style.top = "";
     spot.hidden = true;
     dim.hidden = false;
@@ -159,7 +166,7 @@
       <div class="guide-menu">${SECTIONS.map((section, index) => `
         <button class="guide-section" type="button" data-guide-action="section" data-index="${index}">
           <span class="guide-section-icon"><i data-lucide="${section.icon}"></i></span>
-          <span class="guide-section-text"><b>${escapeHtml(t(section.title))}</b><span>${escapeHtml(t(section.desc))}</span></span>
+          <span class="guide-section-text"><b>${escapeHtml(t(section.title))}</b></span>
           <small>${escapeHtml(t("guide_steps", { count: section.steps.length }))}</small>
           <i data-lucide="chevron-right"></i>
         </button>`).join("")}</div>`;
@@ -248,7 +255,7 @@
       if (!spotted) resetCardPlace();
     }
     if (!spotted) {
-      card.classList.add("has-media", step.image ? `media-${step.layout || "side"}` : "media-side");
+      card.classList.add("has-media", step.image ? "media-top" : "media-side");
       body.innerHTML = mediaHtml(step) + stepHtml(step);
       const image = body.querySelector(".guide-media img");
       if (image) {
@@ -265,8 +272,14 @@
   // Dil ya da ekran boyutu değişince açık rehber yeniden çizilir (odak yerinde kalır)
   function refreshGuide() {
     if (!guide.open) return;
+    const active = document.activeElement;
+    const selector = active && card.contains(active)
+      ? ["data-guide-lang", "data-guide-action", "data-index"].filter((name) => active.hasAttribute(name))
+          .map((name) => `[${name}="${active.getAttribute(name)}"]`).join("")
+      : "";
     if (guide.section === null) showMenu({ focus: false });
     else showStep(guide.section, guide.step, { focus: false });
+    if (selector) focusFirst(selector);
   }
 
   function trapTab(event) {
@@ -364,18 +377,19 @@
   }
 
   const canHover = window.matchMedia("(hover: hover)").matches;
+  // Capture aşamasında: "i" tıklaması üstündeki başlığın ya da kartın kendi işini tetiklemesin
   document.addEventListener("click", (event) => {
     const tip = event.target.closest(".info-tip");
     if (tip) {
       event.preventDefault();
+      event.stopPropagation();
       if (popButton === tip && (popPinned || !canHover)) hidePop();
       else { showPop(tip); popPinned = true; }
       return;
     }
     if (pop && !pop.hidden) hidePop();
-    const opener = event.target.closest("[data-guide-open]");
-    if (opener) openGuide();
-  });
+    if (event.target.closest("[data-guide-open]")) openGuide();
+  }, true);
   if (canHover) {
     document.addEventListener("mouseover", (event) => {
       const tip = event.target.closest(".info-tip");
@@ -385,7 +399,12 @@
       if (event.target.closest(".info-tip") && !popPinned) hidePop();
     });
   }
-  document.addEventListener("scroll", () => hidePop(), true);
+  // Sayfa ya da liste kaydırılınca aydınlatma yeni yerinde çizilir (rehberin kendi kaydırması hariç)
+  document.addEventListener("scroll", (event) => {
+    hidePop();
+    if (!guide.open || (card && card.contains(event.target)) || scrollFrame) return;
+    scrollFrame = requestAnimationFrame(() => { scrollFrame = 0; refreshGuide(); });
+  }, true);
 
   // ---------- Klavye ----------
   // Capture aşamasında: rehber ya da "i" kutusu açıkken Esc yalnızca onu kapatır (PDF paneli açık kalır)

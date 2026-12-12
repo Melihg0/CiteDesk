@@ -669,7 +669,7 @@ button.legal-quote:hover .ev-page { background: var(--accent); border-color: var
 .ev-unofficial svg.lucide { width: 13px; height: 13px; }
 
 /* ---------- Rehber ---------- */
-:root { --mark: #D9480F; }
+:root { --mark: #E8730C; }
 
 /* "?" düğmesi (üst çubuğun sağında) */
 .help-btn {
@@ -785,7 +785,6 @@ button.legal-quote:hover .ev-page { background: var(--accent); border-color: var
 }
 .guide-section-text { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .guide-section-text b { font-size: 15px; font-weight: 600; }
-.guide-section-text span { font-size: 13px; color: var(--muted); }
 .guide-section small { font-size: 12px; color: var(--muted); white-space: nowrap; }
 .guide-section > svg.lucide { color: var(--muted); width: 16px; height: 16px; }
 
@@ -796,9 +795,10 @@ button.legal-quote:hover .ev-page { background: var(--accent); border-color: var
 .guide-num {
   width: 24px; height: 24px; flex-shrink: 0; border-radius: 50%; display: inline-grid; place-items: center;
   background: var(--mark); color: #fff; font-family: var(--sans); font-size: 13px; font-weight: 700;
+  box-shadow: 0 0 0 3px rgba(232, 115, 12, .18);
 }
-.guide-media { border: 1px solid var(--line); border-radius: 12px; overflow: hidden; background: var(--sidebar); }
-.guide-media img { display: block; width: 100%; height: auto; }
+.guide-media { border-radius: 14px; overflow: hidden; background: var(--sidebar); text-align: center; line-height: 0; }
+.guide-media img { display: inline-block; width: auto; max-width: 100%; height: auto; max-height: max(170px, calc(100vh - 340px)); }
 .guide-media.icon { display: grid; place-items: center; padding: 30px; background: var(--accent-soft); border-color: #C6DDD4; color: var(--accent); }
 .guide-media.icon svg.lucide { width: 46px; height: 46px; stroke-width: 1.6; }
 .guide-card.media-side .guide-body { display: grid; grid-template-columns: minmax(0, 46%) minmax(0, 1fr); gap: 22px; align-items: center; }
