@@ -25,6 +25,7 @@ from core.errors import (
     ServiceBusyError,
     TooManyRequestsError,
     UpstreamError,
+    YouTubeBlockedError,
 )
 from core.messages import get_message
 from db.connection import init_sqlite
@@ -52,6 +53,7 @@ STATUS_BY_ERROR: dict[type[AppError], int] = {
     FileTooLargeError: 413,
     TooManyRequestsError: 429,
     ServiceBusyError: 429,
+    YouTubeBlockedError: 429,   # 502/504 gövdesini Cloudflare kendi sayfasıyla değiştirebilir; mesaj kullanıcıya ulaşmalı
     UpstreamError: 502,
     AppError: 500,
 }

@@ -214,6 +214,10 @@ MESSAGES: dict[str, dict[str, str]] = {
         "tr": "Bu videonun metni alınamadı, lütfen daha sonra tekrar deneyin.",
         "en": "The text of this video could not be retrieved, please try again later.",
     },
+    "youtube_blocked": {
+        "tr": "YouTube şu an sunucumuzdan gelen istekleri kabul etmiyor. Birkaç dakika sonra tekrar deneyin ya da videonun yerine PDF veya web sayfası ekleyin.",
+        "en": "YouTube is not accepting requests from our server right now. Try again in a few minutes, or add a PDF or web page instead of the video.",
+    },
     # Web sayfası
     "web_url_invalid": {
         "tr": "Geçerli bir web adresi girin (http:// ya da https:// ile başlayan).",

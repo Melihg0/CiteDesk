@@ -163,11 +163,16 @@ class Settings:
     YOUTUBE_MAX_WHISPER_SECONDS: int = 30 * 60    # sesi Whisper'a gidecek videoda en uzun süre
     YOUTUBE_MIN_TEXT_CHARS: int = 40              # temizlenince bundan az metin kalan video reddedilir
     YOUTUBE_MAX_TEXT_CHARS: int = 1_000_000       # altyazı/transkript metni üst sınırı (PDF'tekiyle aynı)
-    YOUTUBE_INFO_TIMEOUT_SECONDS: int = 45        # yt-dlp video bilgisi
-    YOUTUBE_DOWNLOAD_TIMEOUT_SECONDS: int = 240   # yt-dlp ses indirme (süreç aşımda sonlandırılır)
+    YOUTUBE_INFO_TIMEOUT_SECONDS: int = 45        # yt-dlp video bilgisi (JS çalıştırıcısı kapalı)
+    YOUTUBE_AUDIO_INFO_TIMEOUT_SECONDS: int = 90  # ses yolunun video bilgisi (deno çözücü betiği ilk seferde indirilir)
+    YOUTUBE_CAPTION_TIMEOUT_SECONDS: int = 60     # yt-dlp altyazı indirme
+    YOUTUBE_DOWNLOAD_TIMEOUT_SECONDS: int = 240   # yt-dlp ses indirme (süreç ağacıyla birlikte sonlandırılır)
     YOUTUBE_SOCKET_TIMEOUT_SECONDS: int = 15      # yt-dlp tek ağ isteği
-    YOUTUBE_TRANSCRIPT_TIMEOUT_SECONDS: int = 15  # altyazı kütüphanesinin tek ağ isteği
-    YOUTUBE_OEMBED_TIMEOUT_SECONDS: int = 5       # video bilgisi alınamazsa başlık için yedek
+    # Engel aşmak için kullanılmayan bir Google hesabının çerez dosyası (Netscape biçimi, proje dışında, git'e girmez).
+    # Dosya yoksa çerezsiz çalışılır (yerelde normal)
+    YOUTUBE_COOKIES_FILE: str = os.path.join(os.path.expanduser("~"), "youtube_cookies.txt")
+    # Yalnızca ses yolunda: yt-dlp'nin n-challenge çözücü betiğini GitHub'dan indirmesine izin verilen bileşen
+    YOUTUBE_REMOTE_COMPONENTS: str = "ejs:github"
     YOUTUBE_BLOCK_COOLDOWN_SECONDS: int = 30 * 60  # IP engeli görülünce YouTube'a hiç istek atılmayan süre
     YOUTUBE_AUDIO_MAX_KBPS: int = 70              # ses biçimi seçiminde üst bit hızı (30 dk ≈ 15 MB)
     YOUTUBE_AUDIO_MAX_BYTES: int = 24 * 1024 * 1024  # Groq ücretsiz dosya sınırı 25 MB

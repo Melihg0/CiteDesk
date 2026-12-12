@@ -17,10 +17,9 @@ starlette==1.10.0
 tavily-python==0.8.5
 tiktoken==0.14.0
 trafilatura==2.3.1
-youtube-transcript-api==1.2.4
 # İçe aktarılmaz ama gerekir: sunucu, form/dosya yükleme, ayrı süreçte çalışan yt-dlp (python -m yt_dlp)
 python-multipart==0.0.33
 uvicorn==0.54.0
-yt-dlp==2026.10.26
+yt-dlp==2026.12.6
 # services/embedding/quota.py ZoneInfo kullanır; Windows'ta saat dilimi veritabanı bu paketten gelir
 tzdata==2026.6

@@ -1,14 +1,16 @@
 """
 yt-dlp ile YouTube video bilgisi ve ses indirme. yt-dlp ayrı süreçte çalışır: takılırsa zaman aşımında
-sonlandırılır, belleği ayrı kalır. Kullanıcının yazdığı adres buraya gelmez; yalnızca video kimliğinden
-kurulan temiz adres verilir.
+süreç ağacıyla (JS çalıştırıcısı dahil) sonlandırılır, belleği ayrı kalır. Kullanıcının yazdığı adres buraya
+gelmez; yalnızca video kimliğinden kurulan temiz adres verilir. Çerez dosyası varsa her çağrıya eklenir.
 """
 import json
 import logging
 import os
 import shutil
+import signal
 import subprocess
 import sys
+import threading
 import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -35,23 +37,68 @@ def build_watch_url(video_id: str) -> str:
     return f"https://www.youtube.com/watch?v={video_id}"
 
 
-def _run_yt_dlp(arguments: list[str], timeout: int) -> subprocess.CompletedProcess:
+# yt-dlp çıkışta çerez dosyasını yeniden yazar: iki yt-dlp süreci aynı anda çalışmasın
+_yt_dlp_lock = threading.Lock()
+# Video bilgisi ve altyazı çağrıları JS çalıştırıcısını (deno ~260 MB) hiç başlatmaz
+NO_JS_ARGUMENTS: tuple[str, ...] = ("--no-js-runtimes",)
+
+
+def get_cookie_file() -> str | None:
+    """Çerez dosyasının yolunu döndürür; dosya yoksa (yerel geliştirme) None."""
+    return settings.YOUTUBE_COOKIES_FILE if os.path.isfile(settings.YOUTUBE_COOKIES_FILE) else None
+
+
+def _kill_process_tree(process: subprocess.Popen) -> None:
+    """Süreci ve çocuklarını (deno gibi) öldürür: POSIX'te süreç grubu, Windows'ta taskkill /T."""
+    try:
+        if os.name == "nt":
+            subprocess.run(["taskkill", "/F", "/T", "/PID", str(process.pid)], capture_output=True, timeout=10, check=False)
+        else:
+            os.killpg(process.pid, signal.SIGKILL)
+    except (OSError, subprocess.SubprocessError):
+        pass
+    try:
+        process.kill()
+    except OSError:
+        pass
+    try:
+        process.communicate(timeout=5)   # boru kapandıysa süreci toplar; yetim çocuk boruyu tutarsa takılmaz
+    except (OSError, subprocess.SubprocessError):
+        pass
+
+
+def run_yt_dlp(arguments: list[str], timeout: int) -> subprocess.CompletedProcess:
     """
-    yt-dlp'yi ayrı süreçte çalıştırır (kabuk yok, kullanıcı yapılandırması yok). Süre aşılırsa süreç
-    sonlandırılır ve YouTubeTextUnavailableError fırlatılır. Çıktı UTF-8 okunur.
+    yt-dlp'yi ayrı süreçte çalıştırır (kabuk yok, kullanıcı yapılandırması yok; çerez dosyası varsa --cookies).
+    Aynı anda tek yt-dlp çalışır. Süre aşılırsa süreç ağacı sonlandırılır ve YouTubeTextUnavailableError
+    fırlatılır. Çıktı UTF-8 okunur.
     """
     command: list[str] = [
         sys.executable, "-I", "-X", "utf8", "-m", "yt_dlp",
         "--ignore-config", "--no-playlist", "--no-warnings", "--no-progress",
         "--socket-timeout", str(settings.YOUTUBE_SOCKET_TIMEOUT_SECONDS),
-        *arguments,
     ]
-    try:
-        return subprocess.run(command, capture_output=True, timeout=timeout, encoding="utf-8", errors="replace")
-    except subprocess.TimeoutExpired as error:
-        raise YouTubeTextUnavailableError(f"yt-dlp zaman aşımı ({timeout} sn)") from error
-    except OSError as error:
-        raise YouTubeTextUnavailableError(f"yt-dlp başlatılamadı: {error!r}") from error
+    if cookie_file := get_cookie_file():
+        command += ["--cookies", cookie_file]
+    command += arguments
+    group_options: dict = {} if os.name == "nt" else {"start_new_session": True}
+    with _yt_dlp_lock:
+        try:
+            process = subprocess.Popen(
+                command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, encoding="utf-8", errors="replace",
+                **group_options,
+            )
+        except OSError as error:
+            raise YouTubeTextUnavailableError(f"yt-dlp başlatılamadı: {error!r}") from error
+        try:
+            stdout, stderr = process.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired as error:
+            _kill_process_tree(process)
+            raise YouTubeTextUnavailableError(f"yt-dlp zaman aşımı ({timeout} sn)") from error
+        except BaseException:
+            _kill_process_tree(process)
+            raise
+    return subprocess.CompletedProcess(command, process.returncode, stdout, stderr)
 
 
 def raise_for_ytdlp_error(stderr: str) -> None:
@@ -62,6 +109,8 @@ def raise_for_ytdlp_error(stderr: str) -> None:
     text: str = stderr.lower()
     summary: str = stderr.strip().splitlines()[-1][:settings.LOG_ERROR_MAX_CHARS] if stderr.strip() else "boş hata"
     if any(hint in text for hint in _BLOCK_HINTS):
+        if "not a bot" in text and get_cookie_file():
+            logger.warning("Çerez dosyası kullanılırken YouTube bot denetimi istedi; çerezin süresi dolmuş olabilir.")
         raise YouTubeBlockedError(f"yt-dlp: {summary}")
     if any(hint in text for hint in _AGE_HINTS):
         raise InvalidInputError("youtube_age_restricted")
@@ -74,12 +123,20 @@ def raise_for_ytdlp_error(stderr: str) -> None:
     raise YouTubeTextUnavailableError(f"yt-dlp: {summary}")
 
 
-def fetch_video_info(video_id: str) -> dict:
+def fetch_video_info(video_id: str, *, for_audio: bool = False) -> dict:
     """
-    Videonun bilgisini (başlık, süre, canlı mı, erişim, dil, ses biçimleri) tek yt-dlp çağrısıyla alır.
+    Videonun bilgisini (başlık, süre, canlı mı, erişim, dil, altyazı listeleri) tek yt-dlp çağrısıyla alır.
+    Varsayılan: JS çalıştırıcısı kapalı, biçim hatası yok sayılır (ses biçimleri çözülmez; yalnızca altyazı yolu).
+    for_audio=True: JS çalıştırıcısı açık ve çözücü bileşen indirilebilir; ses biçimleri URL'leriyle gelir.
     Hata varsa raise_for_ytdlp_error'un hatalarından birini fırlatır.
     """
-    result = _run_yt_dlp(["-J", "--", build_watch_url(video_id)], settings.YOUTUBE_INFO_TIMEOUT_SECONDS)
+    if for_audio:
+        arguments = ["--remote-components", settings.YOUTUBE_REMOTE_COMPONENTS, "-J"]
+        timeout = settings.YOUTUBE_AUDIO_INFO_TIMEOUT_SECONDS
+    else:
+        arguments = [*NO_JS_ARGUMENTS, "-J", "--ignore-no-formats-error"]
+        timeout = settings.YOUTUBE_INFO_TIMEOUT_SECONDS
+    result = run_yt_dlp([*arguments, "--", build_watch_url(video_id)], timeout)
     if result.returncode != 0:
         raise_for_ytdlp_error(result.stderr)
     try:
@@ -89,6 +146,14 @@ def fetch_video_info(video_id: str) -> dict:
     if not isinstance(info, dict):
         raise YouTubeTextUnavailableError("yt-dlp çıktısı beklenen biçimde değil")
     return info
+
+
+def write_info_file(info: dict, workdir: str) -> str:
+    """Video bilgisini workdir'e yazar ve yolunu döndürür (yt-dlp --load-info-json: YouTube'a ikinci bilgi isteği gitmez)."""
+    info_path: str = os.path.join(workdir, "info.json")
+    with open(info_path, "w", encoding="utf-8") as file:
+        json.dump(info, file)
+    return info_path
 
 
 def check_info_is_usable(info: dict) -> None:
@@ -183,17 +248,15 @@ def clear_audio_dir() -> int:
 def download_audio(video_id: str, info: dict, audio_format: dict, workdir: str) -> str:
     """
     Seçilen ses biçimini workdir'e indirir (bilgi dosyası verilir; YouTube'a ikinci bilgi isteği gitmez)
-    ve dosyanın yolunu döndürür. Boyut sınırı aşılırsa ya da dosya oluşmazsa YouTubeTextUnavailableError.
+    ve dosyanın yolunu döndürür. Biçim URL'leri bilgide hazır geldiği için (for_audio bilgisi) JS çalıştırıcısı
+    gerekmez. Boyut sınırı aşılırsa ya da dosya oluşmazsa YouTubeTextUnavailableError.
     """
     estimated: int | None = _estimated_bytes(audio_format, info.get("duration"))
     if estimated and estimated > settings.YOUTUBE_AUDIO_MAX_BYTES:
         raise YouTubeTextUnavailableError(f"ses dosyası çok büyük (tahmini {estimated} bayt)")
-    info_path: str = os.path.join(workdir, "info.json")
-    with open(info_path, "w", encoding="utf-8") as file:
-        json.dump(info, file)
-    result = _run_yt_dlp(
+    result = run_yt_dlp(
         [
-            "--load-info-json", info_path, "-f", audio_format["format_id"],
+            "--load-info-json", write_info_file(info, workdir), "-f", audio_format["format_id"],
             "--max-filesize", str(settings.YOUTUBE_AUDIO_MAX_BYTES),
             "-o", os.path.join(workdir, "audio.%(ext)s"),
         ],

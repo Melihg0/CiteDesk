@@ -97,6 +97,8 @@ class YouTubeTextUnavailableError(UpstreamError):
 class YouTubeBlockedError(YouTubeTextUnavailableError):
     """YouTube sunucunun IP'sini engelledi ya da istek sınırı koydu; bir süre YouTube'a istek atılmaz."""
 
+    message_key = "youtube_blocked"
+
 
 class WebFetchError(UpstreamError):
     """
