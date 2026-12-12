@@ -59,7 +59,7 @@ class Settings:
             "collection": "prod_citedesk_gemini_2",
             "dimension": 1536,
             "task_format": "prefix",     # görev bilgisi metnin başına yazılır
-            "tokens_per_minute": 26500,  # Gemini 30.000 TPM sınırının güvenlik payıyla hali
+            "tokens_per_minute": 22500,  # Gemini 30.000 TPM; birimi estimate_embedding_tokens (tahmin payı dahil)
             "texts_per_minute": 90,      # Gemini 100 metin/dk sınırının güvenlik payıyla hali
             "texts_per_day": 1000,       # Gemini günlük metin hakkı (sayaç SQLite'ta tutulur)
         },
@@ -68,7 +68,7 @@ class Settings:
             "collection": "prod_citedesk_gemini_001",
             "dimension": 1536,
             "task_format": "task_type",  # görev bilgisi EmbedContentConfig.task_type ile gider
-            "tokens_per_minute": 26500,
+            "tokens_per_minute": 22500,
             "texts_per_minute": 90,
             "texts_per_day": 1000,
         },
@@ -284,8 +284,12 @@ class Settings:
 # Parçalama (Chunking) ve Kota Koruma (Throttling) Ayarları
     CHUNK_SIZE: int = 2700          # Max characters per chunk for embedding
     CHUNK_OVERLAP: int = 150        # Overlap between chunks to maintain context
+    # Embedding token tahmini: o200k sayımına rakam başına bu kadar eklenir (Gemini her rakamı ayrı token sayar).
+    # Ölçüm (count_tokens): Gemini / tahmin belge metinlerinde ve tablolarda en çok ~1,1, denenen en kötüsü (Arapça)
+    # 1,32; bu yüzden tokens_per_minute 30.000 / 1,33 = 22.500
+    EMBED_EXTRA_TOKENS_PER_DIGIT: float = 2 / 3
     # Belge yüklemesi dakikalık bütçenin tamamını kullanmaz; bu pay sohbet sorgularına kalır
-    EMBED_QUERY_RESERVE_TOKENS: int = 1500
+    EMBED_QUERY_RESERVE_TOKENS: int = 1300
     EMBED_QUERY_RESERVE_TEXTS: int = 10
     EMBED_QUERY_MAX_WAIT_SECONDS: int = 20  # Sorgu bütçe bulamazsa en fazla bu kadar bekler, sonra hata
     EMBED_QUERY_DAILY_RESERVE: int = 80     # Her Gemini modelinin günlük hakkından sohbet sorgularına ayrılan metin sayısı

@@ -15,9 +15,8 @@ from core.errors import (
     UpstreamError,
 )
 from db.embedding_usage import add_embedding_usage
-from services.embedding.limiter import take_embedding_budget
+from services.embedding.limiter import estimate_embedding_tokens, take_embedding_budget
 from services.embedding.quota import get_quota_date, get_remaining_texts, select_embedding_model
-from services.sources.chunking import count_tokens
 
 logger = logging.getLogger(__name__)
 # SDK varsayılanında zaman aşımı yoktur; takılan bir çağrı yükleme sırasını süresiz kilitlemesin
@@ -249,7 +248,7 @@ def _embed_all_chunks_with_model(
     formatted_texts: list[str] = _format_texts_for_task(
         [chunk["text"] for chunk in chunks], model_name, "document", title
     )
-    token_costs: list[int] = [count_tokens(text) for text in formatted_texts]
+    token_costs: list[int] = [estimate_embedding_tokens(text) for text in formatted_texts]
 
     all_vectors: list[list[float]] = []
     start: int = 0
@@ -320,7 +319,7 @@ def generate_query_embedding(query_text: str, model_name: str) -> list[float]:
         remaining: int | None = get_remaining_texts(model_name)
         if remaining is not None and remaining < 1:
             raise EmbeddingQuotaExhaustedError(f"{model_name} modelinin günlük hakki bitti.")
-        query_tokens: int = count_tokens(
+        query_tokens: int = estimate_embedding_tokens(
             _format_texts_for_task([query_text], model_name, "query", None)[0]
         )
         take_embedding_budget(model_name, [query_tokens], is_query=True)

@@ -1,9 +1,11 @@
 import logging
+import math
 import threading
 import time
 from core.config import settings
 from core.deadline import remaining_seconds
 from core.errors import EmbeddingRateLimitError
+from services.llm.budget import count_tokens
 
 logger = logging.getLogger(__name__)
 WINDOW_SECONDS: float = 60.0
@@ -13,10 +15,19 @@ _usage_log: dict[str, list[tuple[float, int, int]]] = {}
 _lock = threading.Lock()
 
 
+def estimate_embedding_tokens(text: str) -> int:
+    """
+    Metnin Gemini embedding token tahmini; dakikalık bütçenin birimi. Gemini her rakamı ayrı token sayar,
+    o200k ise rakamları üçerli gruplar: rakam başına EMBED_EXTRA_TOKENS_PER_DIGIT eklenir.
+    """
+    digits: int = sum(char.isdigit() for char in text)
+    return count_tokens(text) + math.ceil(digits * settings.EMBED_EXTRA_TOKENS_PER_DIGIT)
+
+
 def take_embedding_budget(model_name: str, token_costs: list[int], is_query: bool) -> int:
     """
     Model için son 60 saniyelik token ve metin bütçesine bakar. token_costs sıradaki
-    chunk'ların token maliyetleridir; baştan başlayarak bütçeye sığan chunk sayısını
+    chunk'ların token tahminleridir (estimate_embedding_tokens); baştan başlayarak bütçeye sığan chunk sayısını
     kayda yazar ve döndürür (en az 1). Hiç sığmıyorsa en eski kayıt pencereden çıkana
     kadar bekler. Belge yüklemesi (is_query=False) sorgu payını kullanamaz; sorgu ise
     EMBED_QUERY_MAX_WAIT_SECONDS (ve isteğin kalan süresi) içinde bütçe bulamazsa

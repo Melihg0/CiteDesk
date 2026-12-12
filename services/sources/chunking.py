@@ -1,5 +1,4 @@
 import re
-import tiktoken
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 from core.config import settings
 
@@ -129,21 +128,3 @@ def chunk_timed_lines(lines: list[dict]) -> list[dict]:
     if current:
         chunks.append(_build_timed_chunk(len(chunks), current))
     return chunks
-
-
-# =====================================================================
-# 3. ADIM: API KOTALARI İÇİN TOKEN SAYMA
-# =====================================================================
-# tiktoken ile token sayısını hesaplarız.
-TOKEN_ENCODER = tiktoken.get_encoding("cl100k_base")
-
-def count_tokens(text: str) -> int:
-    """
-    Verilen bir metnin yaklaşik kaç token 
-    tuttuğunu matematiksel olarak hesaplar.
-    """
-    if not text:
-        return 0
-
-    tokens: list[int] = TOKEN_ENCODER.encode(text)
-    return len(tokens)
