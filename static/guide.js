@@ -96,6 +96,12 @@
     document.body.appendChild(root);
     root.addEventListener("click", (event) => {
       if (event.target === root) closeGuide();
+      const lang = event.target.closest("[data-guide-lang]");
+      if (lang) {
+        switchLanguage(lang.dataset.guideLang);   // app.js: sayfa ve açık rehber yeni dille çizilir
+        focusFirst(`[data-guide-lang="${lang.dataset.guideLang}"]`);
+        return;
+      }
       const action = event.target.closest("[data-guide-action]");
       if (!action) return;
       const name = action.dataset.guideAction;
@@ -126,8 +132,11 @@
     helpButton.focus();
   }
 
-  const closeButton = () =>
-    `<button class="guide-close" type="button" data-guide-action="close" aria-label="${escapeHtml(t("guide_close"))}"><i data-lucide="x"></i></button>`;
+  // Başlığın sağı: TR/EN düğmeleri (uygulama rehber açıkken tıklanamaz, bu yüzden dil burada da değişir) ve kapat
+  const headTools = () => `<div class="guide-lang" role="group" aria-label="${escapeHtml(t("language_switch"))}">
+      ${["tr", "en"].map((code) => `<button type="button" data-guide-lang="${code}" lang="${code}" aria-pressed="${code === uiLanguage}">${code.toUpperCase()}</button>`).join("")}
+    </div>
+    <button class="guide-close" type="button" data-guide-action="close" aria-label="${escapeHtml(t("guide_close"))}"><i data-lucide="x"></i></button>`;
 
   function resetCardPlace() {
     card.classList.remove("placed", "spot", "media-side", "media-top", "has-media");
@@ -145,7 +154,7 @@
     guide.section = null;
     resetCardPlace();
     card.classList.add("menu");
-    head.innerHTML = `<h2 class="guide-title" id="guideTitle">${escapeHtml(t("guide_menu_title"))}</h2>${closeButton()}`;
+    head.innerHTML = `<h2 class="guide-title" id="guideTitle">${escapeHtml(t("guide_menu_title"))}</h2>${headTools()}`;
     body.innerHTML = `<p class="guide-lead">${escapeHtml(t("guide_menu_text"))}</p>
       <div class="guide-menu">${SECTIONS.map((section, index) => `
         <button class="guide-section" type="button" data-guide-action="section" data-index="${index}">
@@ -226,7 +235,7 @@
     resetCardPlace();
     card.classList.remove("menu");
     head.innerHTML = `<button class="guide-back" type="button" data-guide-action="menu" aria-label="${escapeHtml(t("guide_menu_back"))}"><i data-lucide="chevron-left"></i></button>
-      <h2 class="guide-title" id="guideTitle">${escapeHtml(t(section.title))}</h2>${closeButton()}`;
+      <h2 class="guide-title" id="guideTitle">${escapeHtml(t(section.title))}</h2>${headTools()}`;
     foot.innerHTML = footHtml(stepIndex === section.steps.length - 1);
 
     const rect = step.target ? targetRect(step.target) : null;

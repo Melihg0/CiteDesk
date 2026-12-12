@@ -750,6 +750,10 @@ button.legal-quote:hover .ev-page { background: var(--accent); border-color: var
 .guide-head { display: flex; align-items: center; gap: 6px; padding: 12px 12px 12px 18px; border-bottom: 1px solid var(--line); flex-shrink: 0; }
 .guide-head .guide-back { margin-left: -10px; }
 .guide-title { flex: 1; min-width: 0; margin: 0; font-family: var(--serif); font-size: 19px; font-weight: 600; letter-spacing: -.01em; }
+.guide-lang { display: inline-flex; gap: 2px; padding: 3px; flex-shrink: 0; border-radius: 10px; background: rgba(29, 33, 37, .05); }
+.guide-lang button { border: none; background: none; border-radius: 7px; padding: 3px 8px; font-size: 12px; font-weight: 600; color: var(--muted); }
+.guide-lang button[aria-pressed="true"] { background: var(--surface); color: var(--ink); box-shadow: var(--shadow-sm); }
+.guide-lang button:focus-visible { outline: 2px solid var(--accent-2); outline-offset: 1px; }
 .guide-close, .guide-back {
   width: 34px; height: 34px; flex-shrink: 0; padding: 0; border: none; border-radius: 9px; background: none; color: var(--ink-2);
   display: grid; place-items: center;
@@ -801,6 +805,7 @@ button.legal-quote:hover .ev-page { background: var(--accent); border-color: var
 .guide-card.media-side .guide-media { max-height: min(74vh, 700px); overflow-y: auto; }
 .guide-card.media-top .guide-media { margin-bottom: 16px; }
 @media (max-width: 640px) {
+  .guide-title { font-size: 17px; }
   .guide-card.media-side .guide-body { grid-template-columns: minmax(0, 1fr); gap: 14px; align-items: start; }
   .guide-card.media-side .guide-media { max-height: 40vh; }
   .guide-card.media-top .guide-media { margin-bottom: 12px; }
