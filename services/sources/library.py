@@ -6,7 +6,7 @@ import threading
 
 from core.config import settings
 from core.errors import ConflictError, NotFoundError
-from core.messages import decode_message, encode_message
+from core.messages import decode_message, encode_message, normalize_language
 from db.chunk_search import delete_search_chunks
 from db.legal import delete_legal_analyses_for_document
 from db.documents import (
@@ -24,13 +24,30 @@ logger = logging.getLogger(__name__)
 
 
 def list_all_documents(session_id: str, language: str) -> list[dict]:
-    """Oturumun belgelerini durumlarıyla, en yeni üstte döndürür; hata mesajları language dilindedir."""
-    return [_with_error_text(document, language) for document in list_documents(session_id)]
+    """
+    Oturumun belgelerini durumlarıyla, en yeni üstte döndürür; hata mesajları language dilindedir. Arayüz dilindeki tanıtım
+    belgesi hazırsa sona eklenir (shared=True).
+    """
+    documents: list[dict] = [{**document, "shared": False} for document in list_documents(session_id)]
+    intro: dict | None = get_intro_document(language)
+    if intro is not None:
+        documents.append({**intro, "shared": True})
+    return [_with_error_text(document, language) for document in documents]
+
+
+def get_intro_document(language: str) -> dict | None:
+    """language dilindeki tanıtım belgesinin (hazırsa) kaydını, yoksa None döndürür."""
+    title: str = settings.INTRO_DOCS[normalize_language(language)]["title"]
+    return next(
+        (document for document in list_documents(settings.INTRO_SESSION_ID)
+         if document["title"] == title and document["status"] == settings.DOC_STATUS_READY),
+        None,
+    )
 
 
 def get_document_status(doc_id: str, session_id: str, language: str) -> dict:
-    """get_document'in kullanıcıya dönen hali: hata mesajı language dilinde."""
-    return _with_error_text(get_document(doc_id, session_id), language)
+    """get_document'in kullanıcıya dönen hali (tanıtım belgesi dahil): hata mesajı language dilinde."""
+    return _with_error_text(get_document(doc_id, session_id, include_shared=True), language)
 
 
 def _with_error_text(document: dict, language: str) -> dict:
@@ -50,9 +67,12 @@ def _with_error_text(document: dict, language: str) -> dict:
     return shown
 
 
-def get_document(doc_id: str, session_id: str) -> dict:
-    """Belgenin kaydını döndürür; yoksa ya da başka oturumunsa NotFoundError."""
-    documents: list[dict] = get_documents_by_ids([doc_id], session_id)
+def get_document(doc_id: str, session_id: str, include_shared: bool = False) -> dict:
+    """
+    Belgenin kaydını döndürür; yoksa ya da başka oturumunsa NotFoundError. Tanıtım belgesi yalnızca include_shared açıksa
+    bulunur (okuma yolları); silme ve hukuk analizi için bulunmaz.
+    """
+    documents: list[dict] = get_documents_by_ids([doc_id], session_id, include_shared)
     if not documents:
         raise NotFoundError("document_not_found")
     return documents[0]
@@ -63,7 +83,7 @@ def get_pdf_file(doc_id: str, session_id: str) -> tuple[str, str]:
     Belgenin PDF'inin (diskteki yolu, adı) ikilisini döndürür. Belge yoksa, PDF değilse
     ya da dosya diskte yoksa (ör. başarısız belge) NotFoundError.
     """
-    document: dict = get_document(doc_id, session_id)
+    document: dict = get_document(doc_id, session_id, include_shared=True)
     # Yol kayıttan değil adlandırma kuralından kurulur (Windows/Linux ayracı farkı olmasın)
     pdf_path: str = get_pdf_path(doc_id)
     if document["source_type"] != "pdf" or not os.path.isfile(pdf_path):

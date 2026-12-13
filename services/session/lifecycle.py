@@ -28,10 +28,13 @@ _cleanup_thread: threading.Thread | None = None
 def resolve_session(cookie_value: str | None) -> str:
     """
     Cookie'deki kimlik geçerli bir oturumsa onu döndürür ve gerekirse son etkinliği yeniler; yoksa,
-    bilinmiyorsa ya da süresi dolmuşsa yeni oturum açıp onun kimliğini döndürür.
+    bilinmiyorsa ya da süresi dolmuşsa yeni oturum açıp onun kimliğini döndürür. Tanıtım belgelerinin sistem oturumu
+    cookie'den hiçbir zaman kabul edilmez.
     Geliştirmede sabit test oturumu her zaman geçerlidir.
     """
     is_test_session: bool = settings.IS_DEVELOPMENT and cookie_value == settings.DEV_TEST_SESSION_ID
+    if cookie_value == settings.INTRO_SESSION_ID:   # tanıtım belgelerinin sahibi hiçbir ziyaretçiye verilmez
+        cookie_value = None
     if cookie_value:
         idle: int | None = get_session_idle_seconds(cookie_value)
         if idle is not None and (idle < settings.SESSION_TTL_SECONDS or is_test_session):
@@ -46,13 +49,14 @@ def resolve_session(cookie_value: str | None) -> str:
 
 def purge_expired_sessions() -> int:
     """
-    Süresi dolan oturumların belgelerini (Qdrant noktaları, dosya, kayıt), sohbetlerini ve kendisini siler.
+    Süresi dolan oturumların belgelerini (Qdrant noktaları, dosya, kayıt), sohbetlerini ve kendisini siler. Tanıtım
+    belgelerinin sistem oturumu silinmez.
     İşlenen belgesi olan ya da silinirken hata veren oturum sonraki tura kalır. Silinen oturum sayısını döndürür.
     """
     deleted: int = 0
     for session_id in get_expired_session_ids(settings.SESSION_TTL_SECONDS):
         # Yerelde ortam ayarı unutulsa bile test belgeleri (ve ortak Qdrant'taki noktaları) silinmesin
-        if session_id == settings.DEV_TEST_SESSION_ID:
+        if session_id in (settings.DEV_TEST_SESSION_ID, settings.INTRO_SESSION_ID):
             continue
         try:
             documents: list[dict] = list_documents(session_id)

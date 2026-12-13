@@ -40,6 +40,7 @@ from services.chat.conversation_summary import shutdown_summaries
 from services.legal.analysis import fail_interrupted_analyses, shutdown_analyses
 from services.session.lifecycle import start_cleanup, stop_cleanup
 from services.session.limits import ensure_upload_room
+from services.sources.intro import start_intro_documents
 from services.sources.library import delete_orphan_pdfs, fail_interrupted_documents, start_discarding_points
 from services.sources.pipeline import shutdown_processing
 from services.sources.youtube_download import clear_audio_dir
@@ -73,13 +74,15 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     init_qdrant()
     if cleared := clear_audio_dir():
         logger.warning(f"Önceki çalışmadan kalan {cleared} geçici ses klasörü silindi.")
-    start_discarding_points(stale_ids)
+    discarding = start_discarding_points(stale_ids)
     # Yarım kalan belgeler 'hata' yapıldıktan sonra başlar; geliştirmede kapalıdır
     if settings.CLEANUP_ENABLED:
         orphan_count: int = delete_orphan_pdfs()
         if orphan_count:
             logger.warning(f"Kaydı olmayan {orphan_count} PDF silindi.")
         start_cleanup()
+    # Sahipsiz dosya taramasından sonra: kaydı henüz yazılmamış tanıtım PDF'i silinmesin
+    start_intro_documents(wait_for=discarding)
     yield
     stop_cleanup()
     shutdown_processing()

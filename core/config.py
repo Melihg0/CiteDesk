@@ -37,6 +37,17 @@ class Settings:
     CLEANUP_INTERVAL_SECONDS: int = 30 * 60        # süresi dolan oturumların temizlenme aralığı
     DEV_TEST_SESSION_ID: str = "citedesk-dev-test-session"  # yalnızca geliştirmede geçerli, süresi dolmaz
 
+    # Tanıtım belgesi (kullanım kılavuzu): her dilde bir PDF, bütün oturumlara salt okunur görünür. Sahibi aşağıdaki sistem
+    # oturumudur: cookie'den gelen kimlik bu değeri alamaz (':' rastgele kimlikte olmaz ve ayrıca reddedilir), temizlik atlar.
+    # Açılışta ayrı iş parçacığında hazırlanır; dosya değişince belge kimliği de değişir ve yeniden hazırlanır
+    INTRO_DOCS_ENABLED: bool = True
+    INTRO_SESSION_ID: str = "system:intro"
+    INTRO_DOCS_DIR: str = os.path.join("assets", "intro")
+    INTRO_DOCS: dict[str, dict[str, str]] = {
+        "tr": {"file": "citedesk-guide-tr.pdf", "title": "CiteDesk Kullanım Kılavuzu"},
+        "en": {"file": "citedesk-guide-en.pdf", "title": "CiteDesk User Guide"},
+    }
+
     # Kullanım sınırları: oturum ve IP için ayrı ayrı aynı sayılar, kayan pencere, bellek içi
     LIMITS_ENABLED: bool = True
     LIMIT_WINDOW_SECONDS: int = 24 * 60 * 60

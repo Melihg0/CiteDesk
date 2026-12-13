@@ -205,8 +205,12 @@ def list_documents(session_id: str) -> list[dict]:
         return [dict(row) for row in rows]
 
 
-def get_documents_by_ids(doc_ids: list[str], session_id: str) -> list[dict]:
-    """Verilen kimliklerden oturuma ait olanların kayıtlarını döndürür; diğerleri listede yer almaz."""
+def get_documents_by_ids(doc_ids: list[str], session_id: str, include_shared: bool = False) -> list[dict]:
+    """
+    Verilen kimliklerden oturuma ait olanların kayıtlarını döndürür; diğerleri listede yer almaz. include_shared açıksa
+    bütün oturumlara salt okunur görünen tanıtım belgeleri de döner (yalnızca okuma yolları açar; silme ve analiz açmaz).
+    Her kayıtta shared: tanıtım belgesi mi.
+    """
     if not doc_ids:
         return []
 
@@ -228,13 +232,14 @@ def get_documents_by_ids(doc_ids: list[str], session_id: str) -> list[dict]:
                 page_count,
                 chunk_count,
                 created_at,
+                session_id = ? AS shared,
                 {OCR_PAGES_COLUMN}
             FROM documents LEFT JOIN ocr_documents o USING (doc_id)
-            WHERE session_id = ? AND doc_id IN ({placeholders})
+            WHERE (session_id = ? OR (? AND session_id = ?)) AND doc_id IN ({placeholders})
             """,
-            (session_id, *doc_ids)
+            (settings.INTRO_SESSION_ID, session_id, include_shared, settings.INTRO_SESSION_ID, *doc_ids)
         ).fetchall()
-        return [dict(row) for row in rows]
+        return [{**dict(row), "shared": bool(row["shared"])} for row in rows]
 
 
 def delete_document_record(doc_id: str) -> None:

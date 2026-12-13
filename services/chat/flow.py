@@ -41,6 +41,7 @@ from services.chat.quote_check import (
 )
 from services.chat.simplify import find_simplifiable, simplify_answer
 from services.legal.analysis import format_analysis_brief
+from services.sources.intro import intro_doc_ids
 from services.llm.chain import call_llm, provider_of
 from services.vector.retrieval import retrieve_relevant_chunks
 from services.web_search.research import WebResearch, research_web
@@ -62,7 +63,8 @@ def validate_chat_request(request: ChatRequest, session_id: str) -> list[dict]:
         raise InvalidInputError("message_too_long", limit=settings.CHAT_MESSAGE_MAX_CHARS)
     # Aynı kimliğin binlerce tekrarı veritabanı sorgusunu patlatmasın, sohbet kaydını da şişirmesin
     request.doc_ids = list(dict.fromkeys(request.doc_ids))
-    if len(request.doc_ids) > settings.CHAT_MAX_DOCUMENTS:
+    intro_ids: set[str] = intro_doc_ids()   # tanıtım belgeleri sınıra sayılmaz
+    if sum(doc_id not in intro_ids for doc_id in request.doc_ids) > settings.CHAT_MAX_DOCUMENTS:
         raise InvalidInputError("too_many_documents", limit=settings.CHAT_MAX_DOCUMENTS)
     chat: dict | None = get_chat(request.chat_id, session_id) if request.chat_id else None
     if request.chat_id and chat is None:
@@ -76,7 +78,7 @@ def validate_chat_request(request: ChatRequest, session_id: str) -> list[dict]:
     if chat is not None and request.mode == "legal" and request.doc_ids != json.loads(chat["doc_ids_json"]):
         raise InvalidInputError("legal_chat_document_fixed")
 
-    documents: list[dict] = get_documents_by_ids(request.doc_ids, session_id)
+    documents: list[dict] = get_documents_by_ids(request.doc_ids, session_id, include_shared=True)
     if len(documents) != len(request.doc_ids):
         raise NotFoundError("sources_not_found")
     if any(doc["status"] != settings.DOC_STATUS_READY for doc in documents):
