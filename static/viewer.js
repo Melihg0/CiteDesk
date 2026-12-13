@@ -131,7 +131,7 @@ function closeViewer() {
   els.viewerBody.replaceChildren();
   els.viewerBody.classList.remove("video");
   state.viewer = { docId: null, title: "", page: null, searchText: "", language: null, kind: null };
-  document.querySelectorAll(".ev-card.active").forEach((c) => c.classList.remove("active"));
+  document.querySelectorAll(".ev-card.active, .src-pill.active").forEach((c) => c.classList.remove("active"));
   $("viewer").setAttribute("aria-hidden", "true");
 }
 

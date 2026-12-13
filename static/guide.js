@@ -1,4 +1,4 @@
-// Kullanım rehberi: "?" düğmesi, ilk girişte küçük not, adım adım pencere (gerçek ekranda aydınlatma ya da görselli kart)
+// Kullanım rehberi: "?" düğmesi, ilk girişte küçük not, dört adımlık pencere (gerçek ekranda aydınlatma ya da görselli kart)
 // ve cevaptaki "i" kutuları. Ekrana kendiliğinden açılan bir şey yok. Metinler i18n.js'te, görseller static/guide/ altında.
 // Bu betik app.js ve i18n.js'ten sonra yüklenir (t, uiLanguage, icons, escapeHtml, setTab onlardan gelir).
 
@@ -11,36 +11,17 @@
   const RESIZE_DELAY_MS = 150;
   const OPEN_GUARD_MS = 450;               // açılış tıklamasının (çift tıklama) pencereyi hemen kapatmaması için
 
-  // Her adım: başlık/metin anahtarı, simge, isteğe bağlı görsel (dosya adı), gerçek ekranda aydınlatılacak yer
-  // (CSS seçicileri; hepsi görünüyorsa aydınlatılır, görünmüyorsa görselli kart gösterilir) ve görseldeki işaret numarası
-  const ADD_TARGETS = ["#dropzone", "#ytForm", "#webForm"];
-  const LINK_TARGETS = ["#ytForm", "#webForm"];
-  const SECTIONS = [
-    { icon: "mouse-pointer-click", title: "guide_use_title", steps: [
-      { title: "guide_use_1_title", text: "guide_use_1_text", icon: "cloud-upload", image: "add", target: ADD_TARGETS },
-      { title: "guide_use_2_title", text: "guide_use_2_text", icon: "files", image: "select", target: [".tabs", "#docList"], tab: "docs" },
-      { title: "guide_use_3_title", text: "guide_use_3_text", icon: "messages-square", image: "ask", target: ["#composerBox"] },
-      { title: "guide_use_4_title", text: "guide_use_4_text", icon: "quote", image: "source" },
-    ] },
-    { icon: "badge-check", title: "guide_read_title", steps: [
-      { title: "guide_read_1_title", text: "guide_read_1_text", icon: "badge-check", image: "read-answer", marker: 1 },
-      { title: "guide_read_2_title", text: "guide_read_2_text", icon: "quote", image: "read-sources", marker: 2 },
-      { title: "guide_read_3_title", text: "guide_read_3_text", icon: "globe", image: "read-web", marker: 3 },
-      { title: "guide_read_4_title", text: "guide_read_4_text", icon: "lightbulb", image: "read-explain", marker: 4 },
-      { title: "guide_read_5_title", text: "guide_read_5_text", icon: "scan-text" },
-    ] },
-    { icon: "scale", title: "guide_legal_title", steps: [
-      { title: "guide_legal_1_title", text: "guide_legal_1_text", icon: "scale", target: ['.mode-switch [data-mode="legal"]'] },
-      { title: "guide_legal_2_title", text: "guide_legal_2_text", icon: "shield-alert", image: "legal" },
-    ] },
-    { icon: "layers", title: "guide_more_title", steps: [
-      { title: "guide_more_1_title", text: "guide_more_1_text", icon: "circle-play", image: "links", target: LINK_TARGETS },
-      { title: "guide_more_2_title", text: "guide_more_2_text", icon: "scan-text" },
-      { title: "guide_more_3_title", text: "guide_more_3_text", icon: "clock" },
-    ] },
+  // Tek tur, dört adım: her adımda başlık/metin anahtarı, simge, isteğe bağlı görsel (dosya adı) ve gerçek ekranda
+  // aydınlatılacak yer (CSS seçicileri; hepsi görünüyorsa aydınlatılır, görünmüyorsa görselli kart gösterilir).
+  // Yalnızca ekranda yazmayanı öğreten adımlar: ekleme yolları, cevabın ve kaynakların okunuşu, gri kutu ve web, hukuk modu
+  const STEPS = [
+    { title: "guide_add_title", text: "guide_add_text", icon: "plus", image: "add", target: ["#addSourceBtn"], tab: "docs" },
+    { title: "guide_answer_title", text: "guide_answer_text", icon: "quote", image: "answer" },
+    { title: "guide_extra_title", text: "guide_extra_text", icon: "lightbulb", image: "extra" },
+    { title: "guide_legal_title", text: "guide_legal_text", icon: "scale", image: "legal" },
   ];
 
-  const guide = { open: false, section: null, step: 0 };
+  const guide = { open: false, step: 0 };
   let root, dim, spot, card, head, body, foot, note, pop, popButton, popPinned = false;
   let openedAt = 0, scrollFrame = 0;
   const helpButton = document.getElementById("helpBtn");
@@ -111,14 +92,12 @@
       if (!action) return;
       const name = action.dataset.guideAction;
       if (name === "close") closeGuide();
-      else if (name === "menu") showMenu();
       else if (name === "prev") moveStep(-1);
       else if (name === "next") moveStep(1);
-      else if (name === "section") showStep(Number(action.dataset.index), 0);
     });
   }
 
-  function openGuide(sectionIndex = null) {
+  function openGuide() {
     if (guide.open) return;
     if (!root) buildRoot();
     openedAt = performance.now();
@@ -128,7 +107,7 @@
     guide.open = true;
     appRoot.inert = true;
     root.hidden = false;
-    if (sectionIndex === null) showMenu(); else showStep(sectionIndex, 0);
+    showStep(0);
   }
 
   function closeGuide() {
@@ -146,7 +125,7 @@
     <button class="guide-close" type="button" data-guide-action="close" aria-label="${escapeHtml(t("guide_close"))}"><i data-lucide="x"></i></button>`;
 
   function resetCardPlace() {
-    card.classList.remove("placed", "spot", "media-side", "media-top", "has-media", "menu");
+    card.classList.remove("placed", "spot", "media-side", "media-top", "has-media");
     card.style.left = card.style.top = "";
     spot.hidden = true;
     dim.hidden = false;
@@ -157,30 +136,11 @@
     if (node) node.focus({ preventScroll: true });
   }
 
-  function showMenu({ focus = true } = {}) {
-    guide.section = null;
-    resetCardPlace();
-    card.classList.add("menu");
-    head.innerHTML = `<h2 class="guide-title" id="guideTitle">${escapeHtml(t("guide_menu_title"))}</h2>${headTools()}`;
-    body.innerHTML = `<p class="guide-lead">${escapeHtml(t("guide_menu_text"))}</p>
-      <div class="guide-menu">${SECTIONS.map((section, index) => `
-        <button class="guide-section" type="button" data-guide-action="section" data-index="${index}">
-          <span class="guide-section-icon"><i data-lucide="${section.icon}"></i></span>
-          <span class="guide-section-text"><b>${escapeHtml(t(section.title))}</b></span>
-          <small>${escapeHtml(t("guide_steps", { count: section.steps.length }))}</small>
-          <i data-lucide="chevron-right"></i>
-        </button>`).join("")}</div>`;
-    foot.innerHTML = "";
-    icons();
-    if (focus) focusFirst(".guide-section");
-  }
-
+  // İlk adımdan geri gidilmez; son adımda "Bitti" rehberi kapatır
   function moveStep(delta) {
-    const section = SECTIONS[guide.section];
     const next = guide.step + delta;
-    if (next < 0) showMenu();
-    else if (next >= section.steps.length) showMenu();
-    else showStep(guide.section, next);
+    if (next >= STEPS.length) closeGuide();
+    else if (next >= 0) showStep(next);
   }
 
   function mediaHtml(step) {
@@ -192,8 +152,7 @@
   }
 
   function stepHtml(step) {
-    const marker = step.marker ? `<span class="guide-num">${step.marker}</span>` : "";
-    return `<div class="guide-step"><h3>${marker}${escapeHtml(t(step.title))}</h3><p>${escapeHtml(t(step.text))}</p></div>`;
+    return `<div class="guide-step"><h3>${escapeHtml(t(step.title))}</h3><p>${escapeHtml(t(step.text))}</p></div>`;
   }
 
   // Kartı aydınlatılan yerin yanına koyar (sağ, üst, alt, sol sırasıyla); hiçbiri sığmazsa false
@@ -225,25 +184,23 @@
   }
 
   function footHtml(isLast) {
+    const back = guide.step > 0
+      ? `<button class="btn btn-ghost" type="button" data-guide-action="prev">${escapeHtml(t("guide_back"))}</button>` : "";
     return `<button class="guide-skip" type="button" data-guide-action="close">${escapeHtml(t("guide_skip"))}</button>
       <span class="guide-foot-space"></span>
-      <span class="guide-counter">${guide.step + 1} / ${SECTIONS[guide.section].steps.length}</span>
-      <button class="btn btn-ghost" type="button" data-guide-action="prev">${escapeHtml(t("guide_back"))}</button>
+      <span class="guide-counter">${guide.step + 1} / ${STEPS.length}</span>
+      ${back}
       <button class="btn btn-primary" type="button" data-guide-action="next">${escapeHtml(t(isLast ? "guide_done" : "guide_next"))}</button>`;
   }
 
   // Bir adım gösterir: gerçek ekranda aydınlatma, olmazsa görselli (ya da simgeli) kart
-  function showStep(sectionIndex, stepIndex, { focus = true } = {}) {
-    guide.section = sectionIndex;
+  function showStep(stepIndex, { focus = true } = {}) {
     guide.step = stepIndex;
-    const section = SECTIONS[sectionIndex];
-    const step = section.steps[stepIndex];
+    const step = STEPS[stepIndex];
     if (step.tab && typeof setTab === "function") setTab(step.tab);
     resetCardPlace();
-    card.classList.remove("menu");
-    head.innerHTML = `<button class="guide-back" type="button" data-guide-action="menu" aria-label="${escapeHtml(t("guide_menu_back"))}"><i data-lucide="chevron-left"></i></button>
-      <h2 class="guide-title" id="guideTitle">${escapeHtml(t(section.title))}</h2>${headTools()}`;
-    foot.innerHTML = footHtml(stepIndex === section.steps.length - 1);
+    head.innerHTML = `<h2 class="guide-title" id="guideTitle">${escapeHtml(t("guide_title"))}</h2>${headTools()}`;
+    foot.innerHTML = footHtml(stepIndex === STEPS.length - 1);
 
     const rect = step.target ? targetRect(step.target) : null;
     let spotted = false;
@@ -274,11 +231,10 @@
     if (!guide.open) return;
     const active = document.activeElement;
     const selector = active && card.contains(active)
-      ? ["data-guide-lang", "data-guide-action", "data-index"].filter((name) => active.hasAttribute(name))
+      ? ["data-guide-lang", "data-guide-action"].filter((name) => active.hasAttribute(name))
           .map((name) => `[${name}="${active.getAttribute(name)}"]`).join("")
       : "";
-    if (guide.section === null) showMenu({ focus: false });
-    else showStep(guide.section, guide.step, { focus: false });
+    showStep(guide.step, { focus: false });
     if (selector) focusFirst(selector);
   }
 
@@ -417,8 +373,8 @@
     }
     if (!guide.open) return;
     if (event.key === "Tab") trapTab(event);
-    else if (guide.section !== null && event.key === "ArrowRight") { event.preventDefault(); moveStep(1); }
-    else if (guide.section !== null && event.key === "ArrowLeft") { event.preventDefault(); moveStep(-1); }
+    else if (event.key === "ArrowRight") { event.preventDefault(); moveStep(1); }
+    else if (event.key === "ArrowLeft") { event.preventDefault(); moveStep(-1); }
   }, true);
 
   // ---------- Başlangıç ----------
