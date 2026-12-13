@@ -57,7 +57,7 @@ const els = {
   viewerTitle: $("viewerTitle"), viewerPage: $("viewerPage"), viewerBody: $("viewerBody"),
   viewerExternal: $("viewerExternal"), viewerClose: $("viewerClose"), toasts: $("toasts"),
   collapseBtn: $("collapseBtn"), railExpand: $("railExpand"), railNewChat: $("railNewChat"),
-  railUpload: $("railUpload"), railCount: $("railCount"), quota: $("quota"), viewerIcon: $("viewerIcon"),
+  railUpload: $("railUpload"), legalNewChat: $("legalNewChat"), railCount: $("railCount"), quota: $("quota"), viewerIcon: $("viewerIcon"),
   docsPanel: $("docsPanel"), addSource: $("addSourceBtn"), addDialog: $("addDialog"), addClose: $("addClose"),
   linkForm: $("linkForm"), linkInput: $("linkInput"), linkButton: $("linkButton"), linkKind: $("linkKind"), linkHint: $("linkHint"), addError: $("addError"),
   webToggle: $("webToggle"), webNotice: $("webNotice"),
@@ -234,6 +234,20 @@ function renderQuota() {
     return `<span class="quota-item${quota.remaining ? "" : " empty-quota"}"${reset ? ` title="${escapeHtml(reset)}"` : ""}>
       <b>${quota.remaining}</b>/${quota.limit} ${t(label)}${quota.remaining || !reset ? "" : ` · ${escapeHtml(reset)}`}</span>`;
   }).join("");
+  renderLegalQuota();
+}
+
+// Hukuk başlangıç kartındaki "Analiz 4/5": kalan analiz hakkı (yenilenme zamanı üstüne gelince, hak bitince yanında)
+function renderLegalQuota() {
+  const node = els.thread.querySelector("#legalQuota");
+  const quota = state.session && state.session.limits_enabled && state.session.analyses;
+  if (!node) return;
+  node.hidden = !quota;
+  if (!quota) return;
+  const reset = quota.reset_in_seconds ? t("quota_reset", { wait: waitLabel(quota.reset_in_seconds) }) : "";
+  node.classList.toggle("empty-quota", !quota.remaining);
+  node.title = reset;
+  node.innerHTML = `${t("legal_quota")} <b>${quota.remaining}</b>/${quota.limit}${quota.remaining || !reset ? "" : ` · ${escapeHtml(reset)}`}`;
 }
 
 // ---------- Belgeler ----------
@@ -389,7 +403,7 @@ function renderSelection() {
   els.railCount.dataset.tip = docs.length ? docs.map((d) => d.title).join(", ") : t("no_selection");
   renderChips(docs);
   if (isLegal()) {
-    els.input.placeholder = t(state.chatId ? "legal_placeholder" : "legal_placeholder_start");
+    els.input.placeholder = t(inLegalChat() ? "legal_placeholder" : "legal_placeholder_start");
   } else {
     els.input.placeholder = docs.length
       ? (docs.length === 1 ? t("placeholder_one") : t("placeholder_many", { count: docs.length }))
@@ -404,12 +418,13 @@ function renderSelection() {
   els.webToggle.disabled = !open;
   renderHeadTitle();
   if (!state.hasMessages) renderEmptyState();
+  renderLegalNewChat();
   updateSendButton();
 }
 
 // Yazma kutusunun içindeki belge etiketleri: soru bu belgelere gider. Hukuk sohbetinin belgesi sabit, çıkarılamaz
 function renderChips(docs) {
-  if (isLegal() && !state.chatId) {
+  if (isLegal() && !inLegalChat()) {
     els.chips.innerHTML = "";
     return;
   }
@@ -445,14 +460,19 @@ function legalEligible(doc) {
 
 // Soru sorulabilir mi: belge seçili olmalı; hukuk modunda ayrıca analizle açılmış sohbet olmalı
 function canAsk() {
-  return state.selected.size > 0 && (!isLegal() || Boolean(state.chatId));
+  return state.selected.size > 0 && (!isLegal() || inLegalChat());
+}
+
+// Hukuk sohbeti açık mı: analizle açılmış kayıtlı bir sohbet ya da aynı analizle açılmış, henüz ilk sorusu sorulmamış boş sohbet
+function inLegalChat() {
+  return Boolean(state.chatId || state.analysisEntry);
 }
 
 // Hazır olan yeni belgeyi seçer: genel modda sınıra kadar ekler; hukuk modunda yalnızca sohbet başlamadıysa ve tür uygunsa tek seçim
 function autoSelect(doc) {
   if (!isLegal()) {
     if (state.selected.size < MAX_DOCS) state.selected.add(doc.doc_id);
-  } else if (!state.chatId && legalEligible(doc)) {
+  } else if (!inLegalChat() && legalEligible(doc)) {
     state.selected = new Set([doc.doc_id]);
   }
 }
@@ -460,7 +480,7 @@ function autoSelect(doc) {
 // Hukuk modunda tek belge seçilir; analiz başladıktan sonra belge değişmez
 function toggleLegalDocument(docId, fromPicker = false) {
   const doc = findDocument(docId);
-  if (state.chatId) {
+  if (inLegalChat()) {
     toast("info", t("legal_doc_fixed"));
     return;
   }
@@ -508,10 +528,15 @@ async function uploadFile(file) {
   setUploading(true);
   try {
     const result = await api("/api/documents/upload-pdf", { method: "POST", body: form });
-    state.statusById[result.doc_id] = "processing";
-    // Taranmış belgede sayfaların önce okunacağı söylenir
-    const detail = [plural("pages", result.total_pages), result.total_chunks === null && t("upload_scanned")].filter(Boolean).join(", ");
-    toast("info", t("upload_started"), `${result.title} · ${detail}`);
+    if (result.already_added) {   // oturumda aynı PDF var: hata değil bilgi, yeni belge eklenmez
+      toast("info", t("pdf_already"), result.title);
+      if (result.status === "ready") autoSelect({ doc_id: result.doc_id, source_type: "pdf" });
+    } else {
+      state.statusById[result.doc_id] = "processing";
+      // Taranmış belgede sayfaların önce okunacağı söylenir
+      const detail = [plural("pages", result.total_pages), result.total_chunks === null && t("upload_scanned")].filter(Boolean).join(", ");
+      toast("info", t("upload_started"), `${result.title} · ${detail}`);
+    }
     closeAddDialog();
     await loadDocuments();
   } catch (error) {
@@ -550,7 +575,7 @@ function renderLinkKind() {
   const source = linkSource(els.linkInput.value);
   els.linkKind.classList.toggle("known", Boolean(source));
   els.linkKind.innerHTML = `<i data-lucide="${source ? source.icon : "link"}"></i>`;
-  els.linkHint.textContent = t(source ? source.hintKey : "link_hint");
+  els.linkHint.textContent = source ? t(source.hintKey) : "";
   icons();
 }
 
@@ -670,7 +695,8 @@ function renderLegalStart() {
         <label class="legal-field">${t("legal_document")}<select id="legalDocument">${documents}</select></label>
         <label class="legal-field">${t("legal_language")}<select id="legalLanguage">${languages}</select></label>
       </div>
-      <button class="btn btn-primary btn-block" id="legalStart" type="button"${doc ? "" : " disabled"}><i data-lucide="scan-search"></i>${t("legal_start")}</button>`
+      <button class="btn btn-primary btn-block" id="legalStart" type="button"${doc ? "" : " disabled"}><i data-lucide="scan-search"></i>${t("legal_start")}</button>
+      <p class="legal-quota" id="legalQuota" hidden></p>`
       : `<button class="legal-drop" type="button" data-add-source>
         <span class="dz-icon"><i data-lucide="file-up"></i></span>
         <span class="dz-title">${t("legal_drop_title")}</span>
@@ -686,6 +712,7 @@ function renderLegalStart() {
   if (picker) picker.addEventListener("change", () => toggleLegalDocument(picker.value, true));
   const button = els.thread.querySelector("#legalStart");
   if (button) button.addEventListener("click", () => startAnalysis(doc.doc_id, els.thread.querySelector("#legalLanguage").value));
+  renderLegalQuota();
   icons();
 }
 
@@ -695,17 +722,22 @@ async function startAnalysis(docId, language) {
   state.sending = true;
   const button = els.thread.querySelector("#legalStart");
   if (button) button.disabled = true;
+  let existingChatId = null;
   try {
     const result = await api("/api/legal/analyses", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ doc_id: docId, language }),
     });
-    state.chatId = result.chat_id;
-    state.chatDocIds = [docId];
-    startThread();
-    showAnalysis({ ...result, language, partial: false, error_message: null, analysis: null });
-    loadChats();
+    if (result.already_exists) {   // belgenin analizi zaten var: yenisi başlamaz, mevcut olan açılır
+      existingChatId = result.chat_id;
+    } else {
+      state.chatId = result.chat_id;
+      state.chatDocIds = [docId];
+      startThread();
+      showAnalysis({ ...result, language, partial: false, error_message: null, analysis: null });
+      loadChats();
+    }
   } catch (error) {
     toast("error", t("legal_start_failed"), error.message);
     if (button) button.disabled = false;
@@ -716,6 +748,38 @@ async function startAnalysis(docId, language) {
     renderSelection();
     els.input.focus();
   }
+  if (existingChatId) {
+    toast("info", t("legal_opened_existing"));
+    await openChat(existingChatId);
+  }
+}
+
+// "Yeni sohbet" (hukuk): aynı analizle boş bir sohbet açar. Sunucuda bir şey oluşmaz; sohbet ilk soruyla kaydedilir
+function legalNewChatVisible() {
+  const entry = state.analysisEntry;
+  return isLegal() && Boolean(state.chatId) && Boolean(entry) && entry.view.status === "ready"
+    && state.entries.some((e) => e.kind === "answer");
+}
+
+function renderLegalNewChat() {
+  els.legalNewChat.hidden = !legalNewChatVisible();
+}
+
+function newLegalChat() {
+  if (state.sending || !legalNewChatVisible()) return;
+  const { view } = state.analysisEntry;
+  stopAnalysisPolling();
+  state.chatId = null;
+  state.chatDocIds = [view.doc_id];
+  state.hasMessages = false;
+  state.entries = [];
+  startThread();
+  showAnalysis({ ...view });
+  closeViewer();
+  renderSelection();
+  renderChats();
+  scrollToBottom();
+  els.input.focus();
 }
 
 function showAnalysis(view) {
@@ -750,6 +814,7 @@ function pollAnalysis(entry) {
     if (state.analysisEntry !== entry) return;
     renderEntry(entry);
     icons();
+    renderLegalNewChat();
     if (entry.view.status === "processing") pollAnalysis(entry);
     else if (entry.view.status === "ready") toast("success", t("legal_ready"));
   }, ANALYSIS_POLL_MS);
@@ -1197,6 +1262,7 @@ async function sendMessage(rawText, action = null) {
   } finally {
     loadSession();
     state.sending = false;
+    renderLegalNewChat();
     updateSendButton();
     icons();
     scrollToBottom();
@@ -1410,6 +1476,7 @@ async function openChat(chatId) {
   markDeletedEvidence();
 
   renderChats();
+  renderLegalNewChat();
   icons();
   els.app.classList.remove("menu-open");
   // Eski sohbet açılınca son mesaja yumuşak kaydırmadan, anında git
@@ -1461,6 +1528,7 @@ els.webToggle.addEventListener("change", () => {
   els.webNotice.hidden = !els.webToggle.checked;
 });
 els.newChat.addEventListener("click", newChat);
+els.legalNewChat.addEventListener("click", newLegalChat);
 els.modeButtons.forEach((button) => button.addEventListener("click", () => setMode(button.dataset.mode)));
 els.viewerClose.addEventListener("click", closeViewer);
 document.querySelectorAll("[data-lang]").forEach((button) =>

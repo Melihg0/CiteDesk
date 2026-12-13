@@ -19,6 +19,7 @@ from db.legal import (
     count_processing_analyses,
     create_legal_chat,
     fail_legal_analysis,
+    find_active_analysis,
     fail_stale_legal_analyses,
     finish_legal_analysis,
     get_legal_analysis,
@@ -28,6 +29,7 @@ from models.schemas import LegalAnalysis
 from services.chat.quote_check import check_quotes, normalize_text
 from services.llm.budget import count_prompt_tokens
 from services.llm.chain import call_llm, provider_of
+from services.session.limits import AnalysisTicket, refund_failed_analysis, reserve_analysis
 from services.sources.library import get_document
 from services.vector.qdrant import get_document_chunks
 from services.vector.retrieval import retrieve_relevant_chunks
@@ -47,15 +49,14 @@ _LANGUAGE_NAMES: dict[str, str] = {"tr": "Turkish", "en": "English"}
 
 def validate_analysis_request(doc_id: str, session_id: str) -> dict:
     """
-    Analizden önceki kontroller: belge oturumun mu (değilse 404), türü PDF ya da web sayfası mı (400), hazır mı (409),
-    oturumun bitmemiş analizi var mı ya da analiz sırası dolu mu (429). Belgenin kaydını döndürür.
+    Analizden önceki kontroller: belge oturumun mu (değilse 404), türü PDF ya da web sayfası mı (400), hazır mı (409).
+    Belgenin kaydını döndürür.
     """
     document: dict = get_document(doc_id, session_id)
     if document["source_type"] not in settings.LEGAL_SOURCE_TYPES:
         raise InvalidInputError("legal_source_unsupported")
     if document["status"] != settings.DOC_STATUS_READY:
         raise ConflictError("documents_not_ready")
-    _ensure_analysis_room(session_id)
     return document
 
 
@@ -67,27 +68,37 @@ def _ensure_analysis_room(session_id: str) -> None:
         raise TooManyRequestsError("legal_queue_full")
 
 
-def start_analysis(document: dict, session_id: str, language: str) -> dict:
+def start_analysis(document: dict, session_id: str, client_ip: str, language: str) -> dict:
     """
-    Hukuk sohbetini ve 'processing' durumundaki analiz kaydını açar, analizi sıraya verir. language analizin yazılacağı
-    arayüz dilidir ("tr" / "en"). Sınırlar bu arada dolduysa TooManyRequestsError. Sohbet kimliğini ve durumu döndürür.
+    Belgenin oturumda hazır ya da işlenen bir analizi varsa onu (hak harcamadan, already_exists=True) döndürür. Yoksa
+    oturumun ve genel analiz hakkından birini ayırır, hukuk sohbetini ve 'processing' durumundaki analiz kaydını açar ve
+    analizi sıraya verir. language analizin yazılacağı arayüz dilidir ("tr" / "en"). Oturumun işlenen analizi varsa ya da
+    sıra doluysa TooManyRequestsError (hak harcanmaz); hak yoksa TooManyRequestsError. Sohbet kimliğini ve durumu döndürür.
     """
     chat_id: str = str(uuid.uuid4())
-    with _start_lock:
-        _ensure_analysis_room(session_id)   # istekteki ilk kontrolden sonra başka bir istek araya girmiş olabilir
-        create_legal_chat(chat_id, session_id, document["doc_id"], language)
-    analysis_executor.submit(run_analysis, chat_id, document, language)
-    return {"chat_id": chat_id, "doc_id": document["doc_id"], "status": settings.DOC_STATUS_PROCESSING}
+    with _start_lock:   # kontrol, hak ayırma ve kayıt arasına başka analiz girmesin (çift tıklama tek analiz açar)
+        existing: dict | None = find_active_analysis(session_id, document["doc_id"])
+        if existing is not None:
+            return {
+                "chat_id": existing["chat_id"], "doc_id": document["doc_id"], "status": existing["status"],
+                "already_exists": True,
+            }
+        _ensure_analysis_room(session_id)
+        with reserve_analysis(session_id, client_ip) as ticket:
+            create_legal_chat(chat_id, session_id, document["doc_id"], language)
+            analysis_executor.submit(run_analysis, chat_id, document, language, ticket)
+    return {"chat_id": chat_id, "doc_id": document["doc_id"], "status": settings.DOC_STATUS_PROCESSING, "already_exists": False}
 
 
-def run_analysis(chat_id: str, document: dict, language: str) -> None:
+def run_analysis(chat_id: str, document: dict, language: str, ticket: AnalysisTicket | None = None) -> None:
     """
     Arka plan işi: belgenin bütün chunk'larını okur, analizi üretir, alıntıları doğrular ve sonucu yazar. Sohbet ya da
-    belge bu sırada silindiyse sonuç yazılmaz; sırada beklerken silindiyse hiç başlamaz (modele gidilmez). Hata olursa
-    analiz 'failed' olur; ham hata yalnızca log'a gider.
+    belge bu sırada silindiyse sonuç yazılmaz; sırada beklerken silindiyse hiç başlamaz (modele gidilmez ve analiz hakkı
+    geri verilir). Hata olursa analiz 'failed' olur ve analiz hakkı geri verilir; ham hata yalnızca log'a gider.
     """
     if not is_legal_analysis_processing(chat_id):
         logger.info(f"Analiz sırada beklerken sohbet ya da belge silinmiş, başlatılmadı (chat_id={chat_id})")
+        refund_failed_analysis(ticket)
         return
     try:
         chunks: list[dict] = get_document_chunks(document["doc_id"], document["qdrant_collection"])
@@ -98,7 +109,10 @@ def run_analysis(chat_id: str, document: dict, language: str) -> None:
             logger.info(f"Analiz bitti ama sohbet ya da belge silinmiş, sonuç atıldı (chat_id={chat_id})")
     except Exception as error:
         logger.exception(f"Hukuk analizi yapılamadı (chat_id={chat_id})")
-        fail_legal_analysis(chat_id, _encode_analysis_failure(error))
+        try:
+            fail_legal_analysis(chat_id, _encode_analysis_failure(error))
+        finally:
+            refund_failed_analysis(ticket)
 
 
 def _encode_analysis_failure(error: Exception) -> str:
@@ -247,8 +261,8 @@ def _check_elided_quote(quote: str, chunks: list[dict], documents: list[dict]) -
 def get_analysis_view(chat_id: str, session_id: str, language: str) -> dict:
     """
     Hukuk sohbetinin analizini kullanıcıya gidecek biçimde döndürür: durum, analiz dili, kısmi mi, hata metni
-    (language dilinde) ve analiz. Risk skoru sayı olarak dönmez; config eşiklerine göre renk düzeyi (risk_level) döner.
-    Analiz yoksa ya da başka oturumunsa NotFoundError.
+    (language dilinde) ve analiz. Aynı analizle açılmış sonraki sohbetler de aynı analizi görür. Risk skoru sayı olarak
+    dönmez; config eşiklerine göre renk düzeyi (risk_level) döner. Analiz yoksa ya da başka oturumunsa NotFoundError.
     """
     record: dict | None = get_legal_analysis(chat_id, session_id)
     if record is None:
@@ -277,13 +291,14 @@ def risk_level(score: int) -> str:
     return "low"
 
 
-def format_analysis_brief(chat_id: str, session_id: str) -> str:
+def format_analysis_brief(chat_id: str, session_id: str, doc_id: str) -> str:
     """
     Hukuk sohbetinin modellerine giden analizin kısa hali: taraflar, her bayrağın önemi, başlığı ve tek satırı, kilit
     madde başlıkları. Kayıtlı sonuçtan kodla kurulur (model çağrısı yok); LEGAL_BRIEF_MAX_TOKENS'ı aşarsa satırlar
-    kısaltılır. Analiz hazır değilse boş metin.
+    kısaltılır. Sohbet henüz kaydedilmemiş olabilir (aynı analizle açılan yeni sohbetin ilk sorusu): analiz belgeden bulunur.
+    Analiz hazır değilse boş metin.
     """
-    record: dict | None = get_legal_analysis(chat_id, session_id)
+    record: dict | None = get_legal_analysis(chat_id, session_id, doc_id)
     if record is None or not record["result_json"]:
         return ""
     result: dict = json.loads(record["result_json"])

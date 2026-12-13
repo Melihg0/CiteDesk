@@ -130,6 +130,16 @@ def count_documents_by_status(status: str) -> int:
         return row["total"]
 
 
+def count_session_documents_by_status(session_id: str, status: str) -> int:
+    """Oturumun verilen durumdaki (ör. 'processing') belge sayısını döndürür."""
+    with get_db_connection() as conn:
+        row = conn.execute(
+            "SELECT COUNT(*) AS total FROM documents WHERE session_id = ? AND status = ?",
+            (session_id, status)
+        ).fetchone()
+        return row["total"]
+
+
 def fail_stale_processing_documents(error_message: str) -> list[str]:
     """'processing' durumunda kalmış tüm belgeleri 'failed' yapar; güncellenen belgelerin kimliklerini döndürür."""
     with get_db_connection() as conn:
@@ -153,6 +163,22 @@ def find_document_by_location(session_id: str, source_type: str, location: str) 
             LIMIT 1
             """,
             (session_id, source_type, location, settings.DOC_STATUS_FAILED)
+        ).fetchone()
+        return dict(row) if row else None
+
+
+def find_pdf_by_name_and_pages(session_id: str, title: str, page_count: int) -> dict | None:
+    """Oturumda aynı adlı ve aynı sayfa sayılı, başarısız olmayan en yeni PDF'i döndürür; yoksa None."""
+    with get_db_connection() as conn:
+        row = conn.execute(
+            """
+            SELECT doc_id, title, status, page_count, chunk_count
+            FROM documents
+            WHERE session_id = ? AND source_type = 'pdf' AND title = ? AND page_count = ? AND status != ?
+            ORDER BY created_at DESC, rowid DESC
+            LIMIT 1
+            """,
+            (session_id, title, page_count, settings.DOC_STATUS_FAILED)
         ).fetchone()
         return dict(row) if row else None
 

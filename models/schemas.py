@@ -271,9 +271,10 @@ class LegalAnalysisRequest(BaseModel):
 
 
 class LegalAnalysisStarted(BaseModel):
-    chat_id: str        # analizle birlikte açılan hukuk sohbeti
+    chat_id: str        # analizle birlikte açılan hukuk sohbeti (already_exists ise mevcut analizin sohbeti)
     doc_id: str
-    status: Literal["processing"]
+    status: Literal["processing", "ready"]
+    already_exists: bool = False   # belgenin oturumda hazır ya da işlenen analizi vardı, yenisi başlatılmadı
 
 
 class LegalSourceRef(BaseModel):
@@ -333,6 +334,7 @@ class SessionResponse(BaseModel):
     window_hours: int
     uploads: QuotaInfo
     questions: QuotaInfo
+    analyses: QuotaInfo
 
 
 class DocumentStatusResponse(BaseModel):
