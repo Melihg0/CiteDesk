@@ -1,6 +1,7 @@
-// Kullanım rehberi: "?" düğmesi, ilk girişte küçük not, dört adımlık pencere (gerçek ekranda aydınlatma ya da görselli kart)
-// ve cevaptaki "i" kutuları. Ekrana kendiliğinden açılan bir şey yok. Metinler i18n.js'te, görseller static/guide/ altında.
-// Bu betik app.js ve i18n.js'ten sonra yüklenir (t, uiLanguage, icons, escapeHtml, setTab onlardan gelir).
+// Kullanım rehberi: "?" düğmesi, ilk girişte küçük not, yedi adımlık görselli pencere ve cevaptaki "i" kutuları. Ekrana
+// kendiliğinden açılan bir şey yok. Rehber açılınca kılavuz belgesi listeye gelir; "Başlayın" onu seçer. Metinler i18n.js'te,
+// görseller static/guide/ altında (tests/guide_screenshots.py üretir).
+// Bu betik app.js ve i18n.js'ten sonra yüklenir (t, uiLanguage, icons, escapeHtml, setTab, revealIntro onlardan gelir).
 
 (() => {
   const SEEN_KEY = "citedesk.guide";        // "seen": not gösterildi ya da rehber açıldı; bir daha çıkmaz
@@ -11,12 +12,15 @@
   const RESIZE_DELAY_MS = 150;
   const OPEN_GUARD_MS = 450;               // açılış tıklamasının (çift tıklama) pencereyi hemen kapatmaması için
 
-  // Tek tur, dört adım: her adımda başlık/metin anahtarı, simge, isteğe bağlı görsel (dosya adı) ve gerçek ekranda
-  // aydınlatılacak yer (CSS seçicileri; hepsi görünüyorsa aydınlatılır, görünmüyorsa görselli kart gösterilir).
-  // Yalnızca ekranda yazmayanı öğreten adımlar: ekleme yolları, cevabın ve kaynakların okunuşu, gri kutu ve web, hukuk modu
+  // Tek tur, yedi adım: her adımda başlık/metin anahtarı, simge (görsel yüklenemezse), görsel (dosya adı) ve isteğe bağlı
+  // gerçek ekranda aydınlatılacak yer (CSS seçicileri; hepsi görünüyorsa aydınlatılır, görünmüyorsa görselli kart gösterilir).
+  // Görseller kılavuz belgesinin kendisiyle çekilir: ne olduğu, yanıtın kaynağı, ekleme, soru, kaynağı açma, açıklama ve web, hukuk
   const STEPS = [
-    { title: "guide_add_title", text: "guide_add_text", icon: "plus", image: "add", target: ["#addSourceBtn"], tab: "docs" },
-    { title: "guide_answer_title", text: "guide_answer_text", icon: "quote", image: "answer" },
+    { title: "guide_what_title", text: "guide_what_text", icon: "quote", image: "what" },
+    { title: "guide_trust_title", text: "guide_trust_text", icon: "badge-check", image: "trust" },
+    { title: "guide_add_title", text: "guide_add_text", icon: "plus", image: "add" },
+    { title: "guide_ask_title", text: "guide_ask_text", icon: "message-square-text", image: "ask" },
+    { title: "guide_sources_title", text: "guide_sources_text", icon: "file-search", image: "sources" },
     { title: "guide_extra_title", text: "guide_extra_text", icon: "lightbulb", image: "extra" },
     { title: "guide_legal_title", text: "guide_legal_text", icon: "scale", image: "legal" },
   ];
@@ -104,18 +108,21 @@
     hidePop();
     hideNote();
     markSeen();
+    if (typeof revealIntro === "function") revealIntro();   // kılavuz belgesi listeye gelir
     guide.open = true;
     appRoot.inert = true;
     root.hidden = false;
     showStep(0);
   }
 
-  function closeGuide() {
+  // finished: son adımdaki "Başlayın"; kılavuz seçilir ve yazma kutusuna odaklanılır (seçim yoksa)
+  function closeGuide({ finished = false } = {}) {
     if (!guide.open) return;
     guide.open = false;
     root.hidden = true;
     appRoot.inert = false;
     helpButton.focus();
+    if (finished && typeof revealIntro === "function") revealIntro({ select: true });
   }
 
   // Başlığın sağı: TR/EN düğmeleri (uygulama rehber açıkken tıklanamaz, bu yüzden dil burada da değişir) ve kapat
@@ -139,7 +146,7 @@
   // İlk adımdan geri gidilmez; son adımda "Bitti" rehberi kapatır
   function moveStep(delta) {
     const next = guide.step + delta;
-    if (next >= STEPS.length) closeGuide();
+    if (next >= STEPS.length) closeGuide({ finished: true });
     else if (next >= 0) showStep(next);
   }
 
@@ -152,7 +159,9 @@
   }
 
   function stepHtml(step) {
-    return `<div class="guide-step"><h3>${escapeHtml(t(step.title))}</h3><p>${escapeHtml(t(step.text))}</p></div>`;
+    const last = step === STEPS[STEPS.length - 1];
+    const note = last ? `<p class="guide-start-note"><i data-lucide="book-open"></i><span>${escapeHtml(t("guide_start_note"))}</span></p>` : "";
+    return `<div class="guide-step"><h3>${escapeHtml(t(step.title))}</h3><p>${escapeHtml(t(step.text))}</p>${note}</div>`;
   }
 
   // Kartı aydınlatılan yerin yanına koyar (sağ, üst, alt, sol sırasıyla); hiçbiri sığmazsa false
@@ -190,7 +199,7 @@
       <span class="guide-foot-space"></span>
       <span class="guide-counter">${guide.step + 1} / ${STEPS.length}</span>
       ${back}
-      <button class="btn btn-primary" type="button" data-guide-action="next">${escapeHtml(t(isLast ? "guide_done" : "guide_next"))}</button>`;
+      <button class="btn btn-primary" type="button" data-guide-action="next">${escapeHtml(t(isLast ? "guide_start" : "guide_next"))}</button>`;
   }
 
   // Bir adım gösterir: gerçek ekranda aydınlatma, olmazsa görselli (ya da simgeli) kart

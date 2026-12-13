@@ -7,6 +7,7 @@ const MAX_FILE_MB = 20;        // backend MAX_UPLOAD_BYTES
 const POLL_MS = 3000;          // işlenen belge varken listenin yenilenme aralığı
 const SIDEBAR_KEY = "citedesk.sidebar";  // sol kenar tercihi (localStorage)
 const WEB_KEY = "citedesk.web";          // "Web'de de ara" tercihi (localStorage)
+const INTRO_KEY = "citedesk.intro";      // kılavuz belgesi listede: "shown" (rehber açılınca) / "hidden" (kullanıcı gizledi)
 // Tarayıcı saklamayı engelliyorsa (ör. çerezler kapalı) tercihler hatasız atlanır, uygulama yine açılır
 const storage = {
   get(key) { try { return localStorage.getItem(key); } catch { return null; } },
@@ -23,11 +24,18 @@ const SUGGESTIONS = [
   { icon: "list-checks", key: "suggestion_findings" },
   { icon: "flask-conical", key: "suggestion_method" },
 ];
+// Yalnızca kılavuz belgesi seçiliyken önerilen sorular (kılavuzun konularına göre)
+const INTRO_SUGGESTIONS = [
+  { icon: "circle-help", key: "suggestion_intro_what" },
+  { icon: "file-plus", key: "suggestion_intro_sources" },
+  { icon: "badge-check", key: "suggestion_intro_verify" },
+];
 const THINKING_STEPS = ["step_route", "step_search", "step_write", "step_verify"];
 const THINKING_STEPS_WEB = ["step_route", "step_search", "step_web", "step_write", "step_verify"];
 
 const state = {
-  documents: [],          // GET /api/documents (ready + processing gösterilir)
+  documents: [],          // GET /api/documents (ready + processing gösterilir; kılavuz yalnızca rehber açıldıysa, en üstte)
+  introDocs: [],          // herkese açık kılavuz belgeleri (shared, her dilde bir tane); listede gizli olsa da kanıtları açılır
   documentsLoaded: false, // liste bir kez geldiyse listede olmayan belge silinmiş demektir
   chatDocIds: [],         // açık sohbetin belgeleri; silinenler üstte "Belge silinmiş" görünür
   chats: [],              // GET /api/chat (geçmiş sohbetler, en yeni üstte)
@@ -140,7 +148,7 @@ function watchUrl(videoId, seconds) {
 }
 
 function findDocument(docId) {
-  return state.documents.find((d) => d.doc_id === docId);
+  return state.documents.find((d) => d.doc_id === docId) || state.introDocs.find((d) => d.doc_id === docId);
 }
 
 // Kaynak sayfada alıntıyı vurgulayan metin parçası bağlantısı (#:~:text=). Kısa eşleşmede metnin tamamı, uzunda
@@ -275,7 +283,9 @@ async function loadDocuments({ notify = true } = {}) {
     state.statusById[doc.doc_id] = doc.status;
   }
 
-  state.documents = docs.filter((d) => d.status === "ready" || d.status === "processing");
+  state.introDocs = docs.filter((d) => d.shared && d.status === "ready");
+  state.documents = docs.filter((d) => !d.shared && (d.status === "ready" || d.status === "processing"));
+  placeIntroDocs();
   state.documentsLoaded = true;
   // Artık listede olmayan ya da hazır olmayan belgeleri seçimden çıkar
   for (const id of [...state.selected]) {
@@ -287,7 +297,52 @@ async function loadDocuments({ notify = true } = {}) {
 }
 
 function documentExists(docId) {
-  return !state.documentsLoaded || state.documents.some((d) => d.doc_id === docId);
+  return !state.documentsLoaded || Boolean(findDocument(docId));
+}
+
+// ---------- Kılavuz belgesi ----------
+// Herkese açık, salt okunur kullanım kılavuzu: rehber açılana kadar listede görünmez, kullanıcı gizleyebilir
+function introShown() {
+  return storage.get(INTRO_KEY) === "shown";
+}
+
+// Arayüz dilindeki kılavuz (yoksa herhangi biri)
+function currentIntroDoc() {
+  return state.introDocs.find((d) => d.intro_language === uiLanguage) || state.introDocs[0] || null;
+}
+
+// Listenin başındaki kılavuz satırları: rehber açıldıysa arayüz dilindeki; seçili ya da açık sohbette kullanılan başka dildeki de kalır
+function placeIntroDocs() {
+  const current = currentIntroDoc();
+  const intros = introShown()
+    ? state.introDocs.filter((d) => d === current || state.selected.has(d.doc_id) || state.chatDocIds.includes(d.doc_id))
+    : [];
+  state.documents = [...intros, ...state.documents.filter((d) => !d.shared)];
+}
+
+// Kılavuzu listeye getirir (rehber açılınca). select: hiçbir belge seçili değilse kılavuzu seçer ve yazma kutusuna odaklanır
+function revealIntro({ select = false } = {}) {
+  storage.set(INTRO_KEY, "shown");
+  const doc = currentIntroDoc();
+  if (!doc) return;
+  if (select && !isLegal() && state.selected.size === 0) state.selected.add(doc.doc_id);
+  placeIntroDocs();
+  if (select) setTab("docs");
+  renderDocuments();
+  if (select && canAsk()) els.input.focus();
+}
+
+function hideIntro(doc) {
+  storage.set(INTRO_KEY, "hidden");
+  state.introDocs.forEach((d) => state.selected.delete(d.doc_id));
+  state.documents = state.documents.filter((d) => !d.shared);
+  if (state.viewer.docId === doc.doc_id) closeViewer();
+  renderDocuments();
+}
+
+// Seçimin sınıra sayılan kısmı: kılavuz sayılmaz
+function ownSelectedCount() {
+  return selectedDocuments().filter((d) => !d.shared).length;
 }
 
 // Silinen belgenin kanıt kartları ve sayfa işaretleri PDF açmaz, silindiğini gösterir
@@ -339,24 +394,26 @@ function renderDocuments() {
       ? t(scanning ? "doc_processing_scan" : video ? "doc_processing_video" : web ? "doc_processing_web" : "doc_processing")
       : documentDetail(doc, ocr);
     const ineligible = isLegal() && !legalEligible(doc);
-    const li = el("li", `doc${selected ? " selected" : ""}${processing ? " processing" : ""}${ineligible ? " ineligible" : ""}`);
+    const intro = Boolean(doc.shared);
+    const li = el("li", `doc${selected ? " selected" : ""}${processing ? " processing" : ""}${ineligible ? " ineligible" : ""}${intro ? " intro" : ""}`);
     li.innerHTML = `
       <span class="doc-check"><i data-lucide="${processing ? "loader-circle" : "check"}"></i></span>
       <div class="doc-meta">
         <div class="doc-title" title="${escapeHtml(doc.title)}">${escapeHtml(doc.title)}</div>
-        <div class="doc-sub"${ocr ? ` title="${escapeHtml(t("ocr_note"))}"` : ""}>${processing ? "" : `<i data-lucide="${sourceIcon(doc.source_type)}"></i>`}<span>${escapeHtml(sub)}</span></div>
+        <div class="doc-sub"${ocr ? ` title="${escapeHtml(t("ocr_note"))}"` : ""}>${processing ? "" : `<i data-lucide="${intro ? "book-open" : sourceIcon(doc.source_type)}"></i>`}<span>${escapeHtml(intro ? t("doc_intro_detail") : sub)}</span></div>
       </div>
       ${processing ? "" : `<span class="row-actions"><button class="doc-open" type="button" title="${t(video ? "doc_open_video" : web ? "doc_open_web" : "doc_open")}"><i data-lucide="eye"></i></button>
-      <button class="doc-open row-delete" type="button" title="${t("doc_delete")}"><i data-lucide="trash-2"></i></button></span>`}`;
+      ${intro ? `<button class="doc-open row-hide" type="button" title="${t("doc_intro_hide")}"><i data-lucide="eye-off"></i></button>`
+        : `<button class="doc-open row-delete" type="button" title="${t("doc_delete")}"><i data-lucide="trash-2"></i></button>`}</span>`}`;
     if (!processing) {
       li.addEventListener("click", () => toggleDocument(doc.doc_id));
       li.querySelector(".doc-open").addEventListener("click", (event) => {
         event.stopPropagation();
         openViewer(doc.doc_id, doc.title, video ? 0 : 1);
       });
-      li.querySelector(".row-delete").addEventListener("click", (event) => {
+      li.querySelector(".row-delete, .row-hide").addEventListener("click", (event) => {
         event.stopPropagation();
-        deleteDocument(doc);
+        if (intro) hideIntro(doc); else deleteDocument(doc);
       });
     }
     els.docList.appendChild(li);
@@ -383,7 +440,7 @@ function toggleDocument(docId) {
   if (state.selected.has(docId)) {
     state.selected.delete(docId);
   } else {
-    if (state.selected.size >= MAX_DOCS) {
+    if (!findDocument(docId)?.shared && ownSelectedCount() >= MAX_DOCS) {
       toast("info", t("doc_limit", { limit: MAX_DOCS }));
       return;
     }
@@ -398,7 +455,7 @@ function selectedDocuments() {
 
 function renderSelection() {
   const docs = selectedDocuments();
-  els.selCount.textContent = `${docs.length}/${MAX_DOCS}`;
+  els.selCount.textContent = `${ownSelectedCount()}/${MAX_DOCS}`;
   els.railCount.textContent = docs.length;
   els.railCount.dataset.tip = docs.length ? docs.map((d) => d.title).join(", ") : t("no_selection");
   renderChips(docs);
@@ -431,7 +488,7 @@ function renderChips(docs) {
   const deleted = state.chatDocIds.filter((id) => !documentExists(id)).length;
   const removable = !isLegal();
   els.chips.innerHTML = `<span class="chip gone"><i data-lucide="file-x"></i><span>${t("doc_gone")}</span></span>`.repeat(deleted) +
-    docs.map((d) => `<span class="chip" title="${escapeHtml(d.title)}"><i data-lucide="${sourceIcon(d.source_type)}"></i><span>${escapeHtml(d.title)}</span>${removable
+    docs.map((d) => `<span class="chip" title="${escapeHtml(d.title)}"><i data-lucide="${d.shared ? "book-open" : sourceIcon(d.source_type)}"></i><span>${escapeHtml(d.title)}</span>${removable
       ? `<button class="chip-x" type="button" data-doc-id="${escapeHtml(d.doc_id)}" aria-label="${escapeHtml(t("chip_remove"))}" title="${escapeHtml(t("chip_remove"))}"><i data-lucide="x"></i></button>`
       : ""}</span>`).join("");
   els.chips.querySelectorAll(".chip-x").forEach((button) => button.addEventListener("click", () => toggleDocument(button.dataset.docId)));
@@ -455,7 +512,7 @@ function isLegal() {
 }
 
 function legalEligible(doc) {
-  return LEGAL_SOURCE_TYPES.includes(doc.source_type);
+  return !doc.shared && LEGAL_SOURCE_TYPES.includes(doc.source_type);
 }
 
 // Soru sorulabilir mi: belge seçili olmalı; hukuk modunda ayrıca analizle açılmış sohbet olmalı
@@ -471,7 +528,9 @@ function inLegalChat() {
 // Hazır olan yeni belgeyi seçer: genel modda sınıra kadar ekler; hukuk modunda yalnızca sohbet başlamadıysa ve tür uygunsa tek seçim
 function autoSelect(doc) {
   if (!isLegal()) {
-    if (state.selected.size < MAX_DOCS) state.selected.add(doc.doc_id);
+    // Yalnızca kılavuz seçiliyse kullanıcının kendi belgesi onun yerine geçer (sorular kılavuza karışmasın)
+    if (state.selected.size && selectedDocuments().every((d) => d.shared)) state.selected = new Set([doc.doc_id]);
+    else if (ownSelectedCount() < MAX_DOCS) state.selected.add(doc.doc_id);
   } else if (!inLegalChat() && legalEligible(doc)) {
     state.selected = new Set([doc.doc_id]);
   }
@@ -660,11 +719,12 @@ function renderEmptyState() {
   const [title, text] = hasSelection ? ["empty_ready_title", "empty_ready_text"]
     : hasDocuments ? ["empty_pick_title", "empty_pick_text"]
     : ["empty_welcome_title", "empty_welcome_text"];
+  const onlyIntro = hasSelection && selectedDocuments().every((d) => d.shared);
   els.thread.innerHTML = `
     <div class="empty">
       <h1>${t(title)}</h1>
       <p>${t(text)}</p>
-      ${hasSelection ? `<div class="suggestions">${SUGGESTIONS.map((s) =>
+      ${hasSelection ? `<div class="suggestions">${(onlyIntro ? INTRO_SUGGESTIONS : SUGGESTIONS).map((s) =>
         `<button class="suggestion" type="button" data-key="${s.key}"><i data-lucide="${s.icon}"></i>${escapeHtml(t(s.key))}</button>`).join("")}</div>`
       : hasDocuments ? `<button class="btn btn-ghost only-mobile-inline" type="button" data-open-menu><i data-lucide="panel-left"></i>${t("tab_documents")}</button>`
       : `<button class="btn btn-primary" type="button" data-add-source><i data-lucide="plus"></i>${t("add_source")}</button>`}
@@ -1442,9 +1502,12 @@ async function openChat(chatId) {
   stopAnalysisPolling();
   state.mode = history.mode === "legal" ? "legal" : "general";
   renderModeSwitch();
+  // Sohbet kılavuzu (hangi dilde olursa olsun) kullanıyorsa kılavuz listede gizli olsa da seçilir (listeye geri gelir)
+  state.chatDocIds = history.doc_ids;
+  if (state.introDocs.some((d) => history.doc_ids.includes(d.doc_id))) revealIntro();
   const readyIds = new Set(state.documents.filter((d) => d.status === "ready").map((d) => d.doc_id));
   const available = history.doc_ids.filter((id) => readyIds.has(id));
-  state.selected = new Set(available.slice(0, MAX_DOCS));
+  state.selected = new Set(available.slice(0, MAX_DOCS + 1));
   state.chatId = chatId;
   state.chatDocIds = history.doc_ids;
   state.hasMessages = false;
