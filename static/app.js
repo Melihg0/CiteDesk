@@ -16,7 +16,7 @@ const LEGAL_SOURCE_TYPES = ["pdf", "web"];  // backend LEGAL_SOURCE_TYPES
 const ANALYSIS_POLL_MS = 3000;              // hukuk analizi hazırlanırken durumun sorulma aralığı
 const LEVEL_KEYS = { low: "level_low", medium: "level_medium", high: "level_high" };  // risk ve bayrak önemi
 
-const YOUTUBE_HOSTS = ["youtube.com", "www.youtube.com", "m.youtube.com", "youtu.be", "www.youtu.be"];  // backend YOUTUBE_ALLOWED_HOSTS
+const YOUTUBE_SITES = ["youtube.com", "youtu.be"];  // backend is_youtube_host: bu alan adları ve alt alanları (music. vb.) video sayılır
 
 const SUGGESTIONS = [
   { icon: "book-open", key: "suggestion_overview" },
@@ -256,6 +256,7 @@ async function loadDocuments({ notify = true } = {}) {
     if (notify && before === "processing" && doc.status === "failed") {
       toast("error", t("doc_failed", { title: doc.title }), doc.error_message || "");
       state.selected.delete(doc.doc_id);
+      loadSession();   // işlenemeyen belgenin yükleme hakkı geri verildi
     }
     state.statusById[doc.doc_id] = doc.status;
   }
@@ -530,14 +531,15 @@ function setUploading(busy) {
   title.textContent = t(title.dataset.i18n);
 }
 
-// Bağlantının türü: alan adı YouTube'unkilerden biriyse video, değilse web sayfası (sunucunun kuralıyla aynı);
-// adres henüz okunamıyorsa null
+// Bağlantının türü: alan adı YouTube'unsa (alt alanları dahil) video, değilse web sayfası (sunucunun kuralıyla aynı);
+// adres henüz okunamıyorsa null. Video olarak kabul edilmeyen YouTube adresini sunucu hak harcatmadan reddeder
 function linkSource(text) {
   const value = text.trim();
   if (!value) return null;
   try {
     const host = new URL(value.includes("://") ? value : `https://${value}`).hostname.toLowerCase();
-    return host.includes(".") ? LINK_SOURCES[YOUTUBE_HOSTS.includes(host) ? "youtube" : "web"] : null;
+    const youtube = YOUTUBE_SITES.some((site) => host === site || host.endsWith(`.${site}`));
+    return host.includes(".") ? LINK_SOURCES[youtube ? "youtube" : "web"] : null;
   } catch {
     return null;
   }

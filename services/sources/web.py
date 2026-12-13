@@ -15,6 +15,7 @@ from core.errors import InvalidInputError
 from services.sources.chunking import chunk_timed_lines
 from services.sources.source_types import ExtractedSource
 from services.sources.web_fetch import fetch_page, parse_web_url
+from services.sources.youtube import is_youtube_host
 
 logger = logging.getLogger(__name__)
 
@@ -38,7 +39,7 @@ class WebPage(NamedTuple):
 def parse_web_upload_url(url: str) -> str:
     """parse_web_url + YouTube adresleri bu yoldan eklenmez (kendi alanları var); normalleştirilmiş adresi döndürür."""
     normalized: str = parse_web_url(url)
-    if (urlsplit(normalized).hostname or "") in settings.YOUTUBE_ALLOWED_HOSTS:
+    if is_youtube_host(urlsplit(normalized).hostname or ""):
         raise InvalidInputError("web_url_youtube")
     return normalized
 

@@ -25,8 +25,8 @@ def upload_pdf_endpoint(
     client_ip: str = Depends(get_client_ip),
 ) -> dict:
     """PDF yükler. Hızlı kontroller istekte yapılır; embedding ve Qdrant kaydı arka planda sürer."""
-    with reserve_upload(session_id, client_ip):
-        return upload_pdf(session_id, uploaded_file.filename, uploaded_file.file)
+    with reserve_upload(session_id, client_ip) as ticket:
+        return upload_pdf(session_id, uploaded_file.filename, uploaded_file.file, ticket)
 
 
 @router.post("/upload-youtube", status_code=202)
@@ -44,8 +44,8 @@ def upload_youtube_endpoint(
     if existing is not None:
         return existing
     ensure_youtube_available()
-    with reserve_upload(session_id, client_ip):
-        return upload_youtube(session_id, video_id)
+    with reserve_upload(session_id, client_ip) as ticket:
+        return upload_youtube(session_id, video_id, ticket)
 
 
 @router.post("/upload-web", status_code=202)
@@ -62,8 +62,8 @@ def upload_web_endpoint(
     existing: dict | None = find_existing_upload(session_id, "web", url)
     if existing is not None:
         return existing
-    with reserve_upload(session_id, client_ip):
-        return upload_web(session_id, url)
+    with reserve_upload(session_id, client_ip) as ticket:
+        return upload_web(session_id, url, ticket)
 
 
 @router.get("", response_model=list[DocumentStatusResponse])

@@ -224,8 +224,8 @@ MESSAGES: dict[str, dict[str, str]] = {
         "en": "Enter a valid web address (starting with http:// or https://).",
     },
     "web_url_youtube": {
-        "tr": "Bu bir YouTube adresi; YouTube bağlantısı alanına yapıştırın.",
-        "en": "This is a YouTube address; paste it into the YouTube link field.",
+        "tr": "Bu bir YouTube adresi; web sayfası olarak değil, YouTube videosu olarak eklenir.",
+        "en": "This is a YouTube address; it is added as a YouTube video, not as a web page.",
     },
     "web_url_blocked": {
         "tr": "Bu adrese erişilemez (yerel ve özel ağ adresleri desteklenmiyor).",
