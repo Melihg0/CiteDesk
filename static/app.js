@@ -16,6 +16,8 @@ const LEGAL_SOURCE_TYPES = ["pdf", "web"];  // backend LEGAL_SOURCE_TYPES
 const ANALYSIS_POLL_MS = 3000;              // hukuk analizi hazırlanırken durumun sorulma aralığı
 const LEVEL_KEYS = { low: "level_low", medium: "level_medium", high: "level_high" };  // risk ve bayrak önemi
 
+const YOUTUBE_HOSTS = ["youtube.com", "www.youtube.com", "m.youtube.com", "youtu.be", "www.youtu.be"];  // backend YOUTUBE_ALLOWED_HOSTS
+
 const SUGGESTIONS = [
   { icon: "book-open", key: "suggestion_overview" },
   { icon: "list-checks", key: "suggestion_findings" },
@@ -29,7 +31,6 @@ const state = {
   documentsLoaded: false, // liste bir kez geldiyse listede olmayan belge silinmiş demektir
   chatDocIds: [],         // açık sohbetin belgeleri; silinenler üstte "Belge silinmiş" görünür
   chats: [],              // GET /api/chat (geçmiş sohbetler, en yeni üstte)
-  lastQuotes: null,       // bir önceki cevabın alıntıları (Set); aynı kanıt tekrar gelirse kartlar yerine küçük işaret
   statusById: {},         // önceki durumlar: hazır / hata geçişini yakalamak için
   selected: new Set(),
   chatId: null,
@@ -52,21 +53,22 @@ const els = {
   tabDocs: $("tabDocs"), tabChats: $("tabChats"), selCount: $("selCount"), chips: $("selectedChips"),
   thread: $("thread"), messages: $("messages"), input: $("input"), send: $("sendBtn"),
   charCount: $("charCount"), composerBox: $("composerBox"), fileInput: $("fileInput"),
-  dropzone: $("dropzone"), newChat: $("newChatBtn"), menuBtn: $("menuBtn"),
+  dropzone: $("dropzone"), newChat: $("newChatBtn"), menuBtn: $("menuBtn"), chatTitle: $("chatTitle"), composer: $("composer"),
   viewerTitle: $("viewerTitle"), viewerPage: $("viewerPage"), viewerBody: $("viewerBody"),
   viewerExternal: $("viewerExternal"), viewerClose: $("viewerClose"), toasts: $("toasts"),
   collapseBtn: $("collapseBtn"), railExpand: $("railExpand"), railNewChat: $("railNewChat"),
-  railUpload: $("railUpload"), railCount: $("railCount"), quota: $("quota"),
-  ytForm: $("ytForm"), ytInput: $("ytInput"), ytButton: $("ytButton"), viewerIcon: $("viewerIcon"),
-  webForm: $("webForm"), webInput: $("webInput"), webButton: $("webButton"), webToggle: $("webToggle"),
+  railUpload: $("railUpload"), railCount: $("railCount"), quota: $("quota"), viewerIcon: $("viewerIcon"),
+  docsPanel: $("docsPanel"), addSource: $("addSourceBtn"), addDialog: $("addDialog"), addClose: $("addClose"),
+  linkForm: $("linkForm"), linkInput: $("linkInput"), linkButton: $("linkButton"), linkKind: $("linkKind"), linkHint: $("linkHint"), addError: $("addError"),
+  webToggle: $("webToggle"), webNotice: $("webNotice"),
   modeButtons: document.querySelectorAll("[data-mode]"),
 };
 
-// Bağlantıyla eklenen kaynak türleri: form, uç nokta ve toast metinleri
+// Bağlantıyla eklenen kaynak türleri: uç nokta, simge, ipucu ve toast metinleri. Tür adresin alan adından anlaşılır
 const LINK_SOURCES = {
-  youtube: { type: "youtube", endpoint: "/api/documents/upload-youtube", form: els.ytForm, input: els.ytInput, button: els.ytButton,
+  youtube: { type: "youtube", endpoint: "/api/documents/upload-youtube", icon: "circle-play", hintKey: "youtube_hint",
              startedKey: "youtube_started", alreadyKey: "youtube_already" },
-  web: { type: "web", endpoint: "/api/documents/upload-web", form: els.webForm, input: els.webInput, button: els.webButton,
+  web: { type: "web", endpoint: "/api/documents/upload-web", icon: "globe", hintKey: "web_hint",
          startedKey: "web_started", alreadyKey: "web_already" },
 };
 
@@ -221,16 +223,17 @@ async function loadSession() {
   renderQuota();
 }
 
+// Kalan haklar tek satır: "4/5 yükleme · 26/30 soru"; yenilenme zamanı üstüne gelince, hak bitince satırda görünür
 function renderQuota() {
   const session = state.session;
   if (!session) return;
   els.quota.hidden = !session.limits_enabled;
-  els.quota.innerHTML = `<div class="quota-head">${t("quota_head", { hours: session.window_hours })}</div>` +
-    [["quota_uploads", session.uploads], ["quota_questions", session.questions]].map(([label, quota]) => `
-      <div class="quota-row${quota.remaining ? "" : " empty-quota"}">
-        <span>${t(label)}</span><b>${quota.remaining}/${quota.limit}</b>
-        <small>${quota.reset_in_seconds ? t("quota_reset", { wait: waitLabel(quota.reset_in_seconds) }) : ""}</small>
-      </div>`).join("");
+  els.quota.title = t("quota_head", { hours: session.window_hours });
+  els.quota.innerHTML = [["quota_uploads", session.uploads], ["quota_questions", session.questions]].map(([label, quota]) => {
+    const reset = quota.reset_in_seconds ? t("quota_reset", { wait: waitLabel(quota.reset_in_seconds) }) : "";
+    return `<span class="quota-item${quota.remaining ? "" : " empty-quota"}"${reset ? ` title="${escapeHtml(reset)}"` : ""}>
+      <b>${quota.remaining}</b>/${quota.limit} ${t(label)}${quota.remaining || !reset ? "" : ` · ${escapeHtml(reset)}`}</span>`;
+  }).join("");
 }
 
 // ---------- Belgeler ----------
@@ -319,18 +322,17 @@ function renderDocuments() {
     const ocr = !processing && doc.ocr_pages?.length > 0;
     const sub = processing
       ? t(scanning ? "doc_processing_scan" : video ? "doc_processing_video" : web ? "doc_processing_web" : "doc_processing")
-      : [doc.page_count && plural("pages", doc.page_count), doc.chunk_count && plural("chunks", doc.chunk_count),
-        ocr && t("doc_ocr_badge")].filter(Boolean).join(" · ");
+      : documentDetail(doc, ocr);
     const ineligible = isLegal() && !legalEligible(doc);
     const li = el("li", `doc${selected ? " selected" : ""}${processing ? " processing" : ""}${ineligible ? " ineligible" : ""}`);
     li.innerHTML = `
       <span class="doc-check"><i data-lucide="${processing ? "loader-circle" : "check"}"></i></span>
       <div class="doc-meta">
         <div class="doc-title" title="${escapeHtml(doc.title)}">${escapeHtml(doc.title)}</div>
-        <div class="doc-sub"${ocr ? ` title="${escapeHtml(t("ocr_note"))}"` : ""}>${escapeHtml(sub)}</div>
+        <div class="doc-sub"${ocr ? ` title="${escapeHtml(t("ocr_note"))}"` : ""}>${processing ? "" : `<i data-lucide="${sourceIcon(doc.source_type)}"></i>`}<span>${escapeHtml(sub)}</span></div>
       </div>
-      ${processing ? "" : `<button class="doc-open" type="button" title="${t(video ? "doc_open_video" : web ? "doc_open_web" : "doc_open")}"><i data-lucide="eye"></i></button>
-      <button class="doc-open row-delete" type="button" title="${t("doc_delete")}"><i data-lucide="trash-2"></i></button>`}`;
+      ${processing ? "" : `<span class="row-actions"><button class="doc-open" type="button" title="${t(video ? "doc_open_video" : web ? "doc_open_web" : "doc_open")}"><i data-lucide="eye"></i></button>
+      <button class="doc-open row-delete" type="button" title="${t("doc_delete")}"><i data-lucide="trash-2"></i></button></span>`}`;
     if (!processing) {
       li.addEventListener("click", () => toggleDocument(doc.doc_id));
       li.querySelector(".doc-open").addEventListener("click", (event) => {
@@ -346,6 +348,16 @@ function renderDocuments() {
   }
   renderSelection();
   icons();
+}
+
+// Hazır belgenin alt satırı: PDF'te sayfa sayısı, videoda tür, web sayfasında sitenin adı
+function documentDetail(doc, ocr) {
+  if (doc.source_type === "youtube") return t("doc_kind_video");
+  if (doc.source_type === "web") {
+    const url = webSourceUrl(doc);
+    return url ? new URL(url).hostname.replace(/^www\./, "") : t("doc_kind_web");
+  }
+  return [doc.page_count && plural("pages", doc.page_count), ocr && t("doc_ocr_badge")].filter(Boolean).join(" · ");
 }
 
 function toggleDocument(docId) {
@@ -374,21 +386,47 @@ function renderSelection() {
   els.selCount.textContent = `${docs.length}/${MAX_DOCS}`;
   els.railCount.textContent = docs.length;
   els.railCount.dataset.tip = docs.length ? docs.map((d) => d.title).join(", ") : t("no_selection");
-  const deleted = state.chatDocIds.filter((id) => !documentExists(id)).length;
-  const deletedChips = `<span class="chip gone"><i data-lucide="file-x"></i><span>${t("doc_gone")}</span></span>`.repeat(deleted);
-  els.chips.innerHTML = deletedChips + (docs.length
-    ? docs.map((d) => `<span class="chip"><i data-lucide="${sourceIcon(d.source_type)}"></i><span>${escapeHtml(d.title)}</span></span>`).join("")
-    : `<span class="chips-empty">${t(deleted ? "pick_to_continue" : "pick_to_ask")}</span>`);
+  renderChips(docs);
   if (isLegal()) {
-    els.input.placeholder = !docs.length ? t("legal_pick") : state.chatId ? t("legal_placeholder") : t("legal_placeholder_start");
+    els.input.placeholder = t(state.chatId ? "legal_placeholder" : "legal_placeholder_start");
   } else {
     els.input.placeholder = docs.length
       ? (docs.length === 1 ? t("placeholder_one") : t("placeholder_many", { count: docs.length }))
-      : t("placeholder_none");
+      : t(state.chatId ? "pick_to_continue" : "placeholder_none");
   }
-  els.composerBox.classList.toggle("disabled", !canAsk());
+  // Soru sorulamıyorsa kutu gerçekten kapalı: yazı yazılamaz, web düğmesi de değişmez. Boş ekranda (karşılama,
+  // hukuk başlangıcı) kapalı kutu hiç gösterilmez: ne yapılacağını ortadaki ekran söyler
+  const open = canAsk();
+  els.composer.hidden = !open && !state.hasMessages;
+  els.composerBox.classList.toggle("disabled", !open);
+  els.input.disabled = !open;
+  els.webToggle.disabled = !open;
+  renderHeadTitle();
   if (!state.hasMessages) renderEmptyState();
   updateSendButton();
+}
+
+// Yazma kutusunun içindeki belge etiketleri: soru bu belgelere gider. Hukuk sohbetinin belgesi sabit, çıkarılamaz
+function renderChips(docs) {
+  if (isLegal() && !state.chatId) {
+    els.chips.innerHTML = "";
+    return;
+  }
+  const deleted = state.chatDocIds.filter((id) => !documentExists(id)).length;
+  const removable = !isLegal();
+  els.chips.innerHTML = `<span class="chip gone"><i data-lucide="file-x"></i><span>${t("doc_gone")}</span></span>`.repeat(deleted) +
+    docs.map((d) => `<span class="chip" title="${escapeHtml(d.title)}"><i data-lucide="${sourceIcon(d.source_type)}"></i><span>${escapeHtml(d.title)}</span>${removable
+      ? `<button class="chip-x" type="button" data-doc-id="${escapeHtml(d.doc_id)}" aria-label="${escapeHtml(t("chip_remove"))}" title="${escapeHtml(t("chip_remove"))}"><i data-lucide="x"></i></button>`
+      : ""}</span>`).join("");
+  els.chips.querySelectorAll(".chip-x").forEach((button) => button.addEventListener("click", () => toggleDocument(button.dataset.docId)));
+}
+
+// Üst çubukta açık sohbetin adı (ilk soru); yeni sohbette boş
+function renderHeadTitle() {
+  const chat = state.chatId && state.chats.find((c) => c.chat_id === state.chatId);
+  const title = chat ? (chat.title || (chat.mode === "legal" ? legalChatTitle(chat) : t("chat_untitled"))) : "";
+  els.chatTitle.textContent = title;
+  els.chatTitle.title = title;
 }
 
 function sourceIcon(sourceType) {
@@ -419,7 +457,7 @@ function autoSelect(doc) {
 }
 
 // Hukuk modunda tek belge seçilir; analiz başladıktan sonra belge değişmez
-function toggleLegalDocument(docId) {
+function toggleLegalDocument(docId, fromPicker = false) {
   const doc = findDocument(docId);
   if (state.chatId) {
     toast("info", t("legal_doc_fixed"));
@@ -429,7 +467,7 @@ function toggleLegalDocument(docId) {
     toast("info", t("legal_source_only"));
     return;
   }
-  state.selected = state.selected.has(docId) ? new Set() : new Set([docId]);
+  state.selected = state.selected.has(docId) && !fromPicker ? new Set() : new Set([docId]);
   renderDocuments();
 }
 
@@ -454,12 +492,13 @@ function renderModeSwitch() {
 // ---------- Yükleme ----------
 async function uploadFile(file) {
   if (!file) return;
+  clearAddError();
   if (!file.name.toLowerCase().endsWith(".pdf")) {
-    toast("error", t("pdf_only"), file.name);
+    reportAddError(t("pdf_only"), file.name);
     return;
   }
   if (file.size > MAX_FILE_MB * 1024 * 1024) {   // büyük dosya boşuna gönderilmesin
-    toast("error", t("file_too_large", { limit: MAX_FILE_MB }), file.name);
+    reportAddError(t("file_too_large", { limit: MAX_FILE_MB }), file.name);
     els.fileInput.value = "";
     return;
   }
@@ -469,12 +508,13 @@ async function uploadFile(file) {
   try {
     const result = await api("/api/documents/upload-pdf", { method: "POST", body: form });
     state.statusById[result.doc_id] = "processing";
-    // Taranmış belgede parça sayısı henüz belli değil
-    const detail = result.total_chunks === null ? t("upload_scanned") : plural("chunks", result.total_chunks);
-    toast("info", t("upload_started"), `${result.title} · ${plural("pages", result.total_pages)}, ${detail}`);
+    // Taranmış belgede sayfaların önce okunacağı söylenir
+    const detail = [plural("pages", result.total_pages), result.total_chunks === null && t("upload_scanned")].filter(Boolean).join(", ");
+    toast("info", t("upload_started"), `${result.title} · ${detail}`);
+    closeAddDialog();
     await loadDocuments();
   } catch (error) {
-    toast("error", t("upload_failed"), error.message);
+    reportAddError(t("upload_failed"), error.message);
   } finally {
     loadSession();
     setUploading(false);
@@ -490,19 +530,44 @@ function setUploading(busy) {
   title.textContent = t(title.dataset.i18n);
 }
 
+// Bağlantının türü: alan adı YouTube'unkilerden biriyse video, değilse web sayfası (sunucunun kuralıyla aynı);
+// adres henüz okunamıyorsa null
+function linkSource(text) {
+  const value = text.trim();
+  if (!value) return null;
+  try {
+    const host = new URL(value.includes("://") ? value : `https://${value}`).hostname.toLowerCase();
+    return host.includes(".") ? LINK_SOURCES[YOUTUBE_HOSTS.includes(host) ? "youtube" : "web"] : null;
+  } catch {
+    return null;
+  }
+}
+
+// Bağlantı kutusunun simgesi ve altındaki satır yazılan adrese göre değişir (sınırlar yalnızca o türde görünür)
+function renderLinkKind() {
+  const source = linkSource(els.linkInput.value);
+  els.linkKind.classList.toggle("known", Boolean(source));
+  els.linkKind.innerHTML = `<i data-lucide="${source ? source.icon : "link"}"></i>`;
+  els.linkHint.textContent = t(source ? source.hintKey : "link_hint");
+  icons();
+}
+
 // Bağlantıyla kaynak ekler (YouTube ya da web): adres sunucuda kontrol edilir, metin arka planda getirilir
-async function addLink(event, source) {
+async function addLink(event) {
   event.preventDefault();
-  const url = source.input.value.trim();
+  const url = els.linkInput.value.trim();
   if (!url) return;
-  setLinkBusy(source, true);
+  const source = linkSource(url) || LINK_SOURCES.web;   // okunamayan adresi sunucu reddeder ve nedenini söyler
+  clearAddError();
+  setLinkBusy(true);
   try {
     const result = await api(source.endpoint, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ url }),
     });
-    source.input.value = "";
+    els.linkInput.value = "";
+    renderLinkKind();
     if (result.already_added) {
       toast("info", t(source.alreadyKey), result.title);
       if (result.status === "ready") autoSelect({ doc_id: result.doc_id, source_type: source.type });
@@ -510,20 +575,50 @@ async function addLink(event, source) {
       state.statusById[result.doc_id] = "processing";
       toast("info", t(source.startedKey), result.title);
     }
+    closeAddDialog();
     await loadDocuments();
   } catch (error) {
-    toast("error", t("upload_failed"), error.message);
+    reportAddError(t("upload_failed"), error.message);
   } finally {
     loadSession();
-    setLinkBusy(source, false);
+    setLinkBusy(false);
   }
 }
 
-function setLinkBusy(source, busy) {
-  const label = source.button.querySelector("span");
-  source.form.classList.toggle("busy", busy);
+function setLinkBusy(busy) {
+  const label = els.linkButton.querySelector("span");
+  els.linkForm.classList.toggle("busy", busy);
   label.dataset.i18n = busy ? "link_adding" : "link_add";
   label.textContent = t(label.dataset.i18n);
+}
+
+// Kaynak ekleme penceresi (tarayıcının kendi kipli penceresi: Esc kapatır, odak içeride kalır)
+function openAddDialog() {
+  if (els.addDialog.open) return;
+  els.app.classList.remove("menu-open");
+  clearAddError();
+  renderLinkKind();
+  els.addDialog.showModal();
+}
+
+function closeAddDialog() {
+  if (els.addDialog.open) els.addDialog.close();
+}
+
+// Ekleme hatası pencere açıksa pencerenin içinde gösterilir (bildirim kipli pencerenin arkasında kalırdı), değilse bildirim olur
+function reportAddError(title, detail = "") {
+  if (!els.addDialog.open) {
+    toast("error", title, detail);
+    return;
+  }
+  els.addError.innerHTML = `<i data-lucide="circle-alert"></i><span><b>${escapeHtml(title)}</b> ${escapeHtml(detail)}</span>`;
+  els.addError.hidden = false;
+  icons();
+}
+
+function clearAddError() {
+  els.addError.hidden = true;
+  els.addError.textContent = "";
 }
 
 // ---------- Sohbet ----------
@@ -532,18 +627,21 @@ function renderEmptyState() {
     renderLegalStart();
     return;
   }
+  // Üç hal: hiç belge yok (ekleme düğmesi), belge var ama seçilmedi, seçildi (örnek sorular)
   const hasSelection = state.selected.size > 0;
-  const feature = (icon, name) => `<div class="feature"><i data-lucide="${icon}"></i>
-    <b>${t(`feature_${name}_title`)}</b><span>${t(`feature_${name}_text`)}</span></div>`;
+  const hasDocuments = state.documents.some((d) => d.status === "ready");
+  const [title, text] = hasSelection ? ["empty_ready_title", "empty_ready_text"]
+    : hasDocuments ? ["empty_pick_title", "empty_pick_text"]
+    : ["empty_welcome_title", "empty_welcome_text"];
   els.thread.innerHTML = `
     <div class="empty">
-      <div class="empty-mark"><i data-lucide="${hasSelection ? "messages-square" : "library"}"></i></div>
-      <h1>${t(hasSelection ? "empty_ready_title" : "empty_welcome_title")}</h1>
-      <p>${t(hasSelection ? "empty_ready_text" : "empty_welcome_text")}</p>
+      <h1>${t(title)}</h1>
+      <p>${t(text)}</p>
       ${hasSelection ? `<div class="suggestions">${SUGGESTIONS.map((s) =>
         `<button class="suggestion" type="button" data-key="${s.key}"><i data-lucide="${s.icon}"></i>${escapeHtml(t(s.key))}</button>`).join("")}</div>`
-      : `<div class="features">${feature("badge-check", "quote")}${feature("file-search", "page")}${feature("languages", "language")}</div>`}
-      <button class="guide-link" type="button" data-guide-open><i data-lucide="circle-help"></i>${t("guide_link")}</button>
+      : hasDocuments ? `<button class="btn btn-ghost only-mobile-inline" type="button" data-open-menu><i data-lucide="panel-left"></i>${t("tab_documents")}</button>`
+      : `<button class="btn btn-primary" type="button" data-add-source><i data-lucide="plus"></i>${t("add_source")}</button>`}
+      ${hasSelection ? "" : `<div><button class="guide-link" type="button" data-guide-open><i data-lucide="circle-help"></i>${t("guide_link")}</button></div>`}
     </div>`;
   els.thread.querySelectorAll(".suggestion").forEach((b) =>
     b.addEventListener("click", () => sendMessage(t(b.dataset.key))));
@@ -551,27 +649,39 @@ function renderEmptyState() {
 }
 
 // ---------- Hukuk analizi ----------
-// Hukuk modunun boş ekranı: belge seçiliyse analiz dili ve "Analizi başlat"
+// Hukuk modunun başlangıç kartı: ne çıkarılacağı, belge ve analiz dili seçimi, "Analizi başlat".
+// Belge kartın içinden de seçilebilir (kenardaki seçimle aynı); uygun belge yoksa ekleme düğmesi
 function renderLegalStart() {
   const doc = selectedDocuments()[0];
+  const eligible = state.documents.filter((d) => d.status === "ready" && legalEligible(d));
   const previous = els.thread.querySelector("#legalLanguage");   // liste yenilenince seçilen dil kalsın
   const chosen = previous ? previous.value : uiLanguage;
-  const options = ["tr", "en"].map((code) =>
+  const languages = ["tr", "en"].map((code) =>
     `<option value="${code}"${code === chosen ? " selected" : ""}>${t(code === "tr" ? "language_name_tr" : "language_name_en")}</option>`).join("");
+  const documents = (doc ? "" : `<option value="" selected disabled>${t("legal_doc_pick")}</option>`) + eligible.map((d) =>
+    `<option value="${escapeHtml(d.doc_id)}"${doc && d.doc_id === doc.doc_id ? " selected" : ""}>${escapeHtml(d.title)}</option>`).join("");
   els.thread.innerHTML = `
-    <div class="empty legal-empty">
-      <div class="empty-mark"><i data-lucide="scale"></i></div>
-      <h1>${t("legal_empty_title")}</h1>
-      <p>${t("legal_empty_text")}</p>
-      ${doc ? `<div class="legal-start">
-        <span class="chip"><i data-lucide="${sourceIcon(doc.source_type)}"></i><span>${escapeHtml(doc.title)}</span></span>
-        <label class="legal-lang">${t("legal_language")} <select id="legalLanguage">${options}</select></label>
-        <button class="btn btn-primary" id="legalStart" type="button"><i data-lucide="scan-search"></i>${t("legal_start")}</button>
+    <div class="legal-card">
+      <h2>${t("legal_empty_title")}</h2>
+      <p class="legal-card-text">${t("legal_empty_text")}</p>
+      ${eligible.length ? `<div class="legal-form">
+        <label class="legal-field">${t("legal_document")}<select id="legalDocument">${documents}</select></label>
+        <label class="legal-field">${t("legal_language")}<select id="legalLanguage">${languages}</select></label>
       </div>
-      <p class="legal-start-note">${t("legal_start_note")}</p>`
-      : `<p class="legal-pick"><i data-lucide="mouse-pointer-click"></i>${t("legal_pick")}</p>`}
-      <p class="legal-disclaimer-line">${t("legal_disclaimer")}</p>
+      <button class="btn btn-primary btn-block" id="legalStart" type="button"${doc ? "" : " disabled"}><i data-lucide="scan-search"></i>${t("legal_start")}</button>`
+      : `<button class="legal-drop" type="button" data-add-source>
+        <span class="dz-icon"><i data-lucide="file-up"></i></span>
+        <span class="dz-title">${t("legal_drop_title")}</span>
+        <span class="dz-sub">${t("legal_drop_text")}</span>
+        <span class="btn btn-primary"><i data-lucide="plus"></i>${t("add_source")}</span>
+      </button>`}
+      <p class="legal-foot">${t("legal_disclaimer")}</p>
     </div>`;
+  // Belge yokken kartın içi de yükleme alanıdır: PDF buraya bırakılabilir, tıklamak ekleme penceresini açar
+  const drop = els.thread.querySelector(".legal-drop");
+  if (drop) acceptDrop(drop);
+  const picker = els.thread.querySelector("#legalDocument");
+  if (picker) picker.addEventListener("change", () => toggleLegalDocument(picker.value, true));
   const button = els.thread.querySelector("#legalStart");
   if (button) button.addEventListener("click", () => startAnalysis(doc.doc_id, els.thread.querySelector("#legalLanguage").value));
   icons();
@@ -770,16 +880,16 @@ function appendAssistant(entry) {
   renderEntry(entry);
 }
 
-// Balonu seçili dilde (yeniden) çizer; açık kanıt kartları açık kalır
+// Balonu seçili dilde (yeniden) çizer; açılmış kaynak kutusu, kartlar ve seçili sayfa düğmesi olduğu gibi kalır
 function renderEntry(entry) {
   const old = entry.node.querySelector(".bubble");
-  const opened = [...old.querySelectorAll(".ev-card")].map((card) => card.className);
+  const opened = [...old.querySelectorAll(".ev-card, .src-pill")].map((node) => node.className);
   let bubble;
   if (entry.kind === "pending") bubble = buildThinking(entry);
   else if (entry.kind === "error") bubble = buildError(entry.message);
   else if (entry.kind === "analysis") bubble = buildAnalysis(entry.view);
   else bubble = buildAnswer(entry, entry === state.entries.findLast((e) => e.kind === "answer"));
-  bubble.querySelectorAll(".ev-card").forEach((card, index) => { if (opened[index]) card.className = opened[index]; });
+  bubble.querySelectorAll(".ev-card, .src-pill").forEach((node, index) => { if (opened[index]) node.className = opened[index]; });
   old.replaceWith(bubble);
 }
 
@@ -807,14 +917,6 @@ function finishThinking(entry, result) {
   renderEntry(entry);
 }
 
-// Önceki cevabın kanıtları: alıntılar ve "belge|sayfa" anahtarları
-function quoteSet(evidence) {
-  return {
-    quotes: new Set(evidence.map((item) => item.quote.trim())),
-    pages: new Set(evidence.map((item) => `${item.doc_id}|${item.location}`)),
-  };
-}
-
 // Kanıtlardan biri OCR ile okunan bir sayfadansa "rakamları kontrol edin" notu; değilse null
 function ocrNote(evidence) {
   const fromScan = evidence.some((item) => findDocument(item.doc_id)?.ocr_pages?.includes(item.location));
@@ -826,33 +928,69 @@ function openEvidence(item) {
   openViewer(item.doc_id, item.source_title, item.location, item.match_text || item.quote);
 }
 
-// Aynı kanıt tekrar geldiğinde (ör. "Daha basit anlat"): yazı yok, yalnızca PDF'te o sayfaya götüren küçük işaretler
-function buildCompactEvidence(evidence) {
-  const row = el("div", "ev-compact", `<i data-lucide="quote"></i>`);
-  const seen = new Set();
-  for (const item of evidence) {
-    const key = `${item.doc_id}|${item.location}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
-    const chip = el("button", "ev-chip", `<i data-lucide="arrow-up-right"></i>${escapeHtml(locationLabel(item))}`);
-    chip.type = "button";
-    chip.dataset.docId = item.doc_id;
-    chip.title = `${item.source_title}: “${item.quote}”`;
-    chip.addEventListener("click", () => openEvidence(item));
-    row.appendChild(chip);
-  }
-  return row;
+// Kaynaklar kapalı gelir: tek satırda başlık ve her alıntı için sayfa düğmesi (doğrudan açar); satıra basınca alıntı
+// kartları açılır. Açık hali balonun kaydında durur, dil değişince yeniden çizilen balon açık kalır
+function buildSourceBox(entry, key, headHtml, tipKey, pills, cards) {
+  entry.openSources = entry.openSources || {};
+  const box = el("div", "evidence sources");
+  const bar = el("div", "sources-bar");
+  const toggle = el("button", "sources-toggle", headHtml);
+  toggle.type = "button";
+  const row = el("div", "sources-pills");
+  pills.forEach((pill) => row.appendChild(pill));
+  const more = el("button", "sources-more");
+  more.type = "button";
+  bar.append(toggle);
+  if (tipKey) bar.insertAdjacentHTML("beforeend", infoTip(tipKey));
+  bar.append(row, more);
+  const list = el("div", "sources-cards");
+  cards.forEach((node) => list.appendChild(node));
+  box.append(bar, list);
+  const render = () => {
+    const open = Boolean(entry.openSources[key]);
+    box.classList.toggle("open", open);
+    list.hidden = !open;
+    toggle.setAttribute("aria-expanded", String(open));
+    more.setAttribute("aria-expanded", String(open));
+    const label = t(open ? "sources_hide" : "sources_show");
+    more.innerHTML = `<span>${label}</span><i data-lucide="chevron-down"></i>`;
+    more.setAttribute("aria-label", label);   // dar ekranda yazı gizlenir, yalnızca ok kalır
+  };
+  // Satırın boş yeri, başlık ve "göster" açar/kapatır; sayfa düğmesi ve "i" kendi işini yapar
+  bar.addEventListener("click", (event) => {
+    if (event.target.closest(".src-pill, .info-tip")) return;
+    entry.openSources[key] = !entry.openSources[key];
+    render();
+    icons();
+  });
+  render();
+  return box;
+}
+
+// Kaynak satırındaki sayfa düğmesi: numara kartın numarasıyla aynı; birden çok belge varsa belgenin adı da yazar
+function sourcePill(index, label, title, docName = "") {
+  const name = docName ? `<span class="src-doc">${escapeHtml(docName)}</span>` : "";
+  const pill = el("button", "src-pill", `<span class="src-num">${index + 1}</span>${name}<span>${escapeHtml(label)}</span>`);
+  pill.type = "button";
+  pill.title = title;
+  return pill;
+}
+
+// Kart ya da sayfa düğmesi seçilince ikisi birlikte işaretlenir
+function markActiveSource(card, pill) {
+  document.querySelectorAll(".ev-card.active, .src-pill.active").forEach((node) => node.classList.remove("active"));
+  card.classList.add("active", "expanded");
+  pill.classList.add("active");
 }
 
 // Web araması cevabı: belge cevabından ayrı bölüm; kartlar sayfayı yeni sekmede, alıntıyı vurgulayan bağlantıyla açar
-function buildWebSection(data) {
+function buildWebSection(entry, data) {
   const section = el("div", "web-answer");
   section.appendChild(el("div", "web-answer-head",
-    `<i data-lucide="globe"></i>${t("web_head")} <small>${t("web_head_note")}</small>${infoTip("guide_read_3_text")}`));
+    `<i data-lucide="globe"></i>${t("web_head")} <small>${t("web_head_note")}</small>${infoTip("tip_web")}`));
   section.appendChild(el("div", "prose", renderMarkdown(data.web_answer)));
   if (!data.web_evidence.length) return section;
-  const box = el("div", "evidence");
-  box.appendChild(el("div", "evidence-head", `<i data-lucide="quote"></i>${t("web_sources")}`));
+  const pills = [], cards = [];
   data.web_evidence.forEach((item, index) => {
     const url = /^https?:\/\//i.test(item.url || "") ? textFragmentUrl(item.url, item.match_text || item.quote) : null;
     const card = el("button", "ev-card web");
@@ -865,31 +1003,39 @@ function buildWebSection(data) {
         <span class="ev-source"><i data-lucide="globe"></i><span>${escapeHtml(item.source_title)}</span></span>
         <span class="ev-page"><i data-lucide="arrow-up-right"></i>${escapeHtml(locationLabel(item))}</span>
         ${item.unofficial ? `<span class="ev-unofficial"><i data-lucide="triangle-alert"></i>${t("unofficial_source")}</span>` : ""}
-        <span class="ev-verified"><i data-lucide="check"></i>${t("verified")}</span>
       </div>`;
-    if (url) card.addEventListener("click", () => window.open(url, "_blank", "noopener,noreferrer"));
-    box.appendChild(card);
+    const pill = sourcePill(index, siteName(item), `“${item.quote}”`);
+    const openPage = () => { if (url) window.open(url, "_blank", "noopener,noreferrer"); };   // yeni sekme: seçili işaret konmaz
+    card.addEventListener("click", openPage);
+    pill.addEventListener("click", openPage);
+    pills.push(pill);
+    cards.push(card);
     if (url) {
       const link = el("a", "ev-yt-link");
       link.href = url;
       link.target = "_blank";
       link.rel = "noopener noreferrer";
       link.textContent = t("web_link");
-      box.appendChild(link);
+      cards.push(link);
     }
   });
-  section.appendChild(box);
+  section.appendChild(buildSourceBox(entry, "web", `<i data-lucide="quote"></i>${t("web_sources")}`, "", pills, cards));
   return section;
 }
 
-function buildAnswer({ data, previousQuotes }, isLast) {
+// Web kaynağının sayfa düğmesinde sitenin adı (adres okunamıyorsa sayfanın başlığı)
+function siteName(item) {
+  try {
+    return new URL(item.url).hostname.replace(/^www\./, "");
+  } catch {
+    return item.source_title;
+  }
+}
+
+function buildAnswer(entry, isLast) {
+  const { data } = entry;
   const bubble = el("div", "bubble");
   const count = data.evidence.length;
-  // Tekrar sayılır: bütün kanıtlar önceki cevabın sayfalarından ve en az bir alıntı aynı
-  // (devam sorusu aynı chunk'ları kullanır; model aynı sayfadan başka bir cümle de seçebilir)
-  const repeated = count > 0 && previousQuotes !== null
-    && data.evidence.every((item) => previousQuotes.pages.has(`${item.doc_id}|${item.location}`))
-    && data.evidence.some((item) => previousQuotes.quotes.has(item.quote.trim()));
 
   if (data.status === "found") {
     bubble.appendChild(el("div", "label found",
@@ -904,11 +1050,10 @@ function buildAnswer({ data, previousQuotes }, isLast) {
     bubble.appendChild(el("div", "prose", renderMarkdown(data.document_answer)));
   }
 
-  if (repeated) {
-    bubble.appendChild(buildCompactEvidence(data.evidence));
-  } else if (count) {
-    const box = el("div", "evidence");
-    box.appendChild(el("div", "evidence-head", `<i data-lucide="quote"></i>${t("sources")}${infoTip("guide_read_2_text")}`));
+  if (count) {
+    // Kaynaklar birden çok belgedense sayfa düğmesinde belgenin adı da yazar
+    const manyDocs = new Set(data.evidence.map((item) => item.doc_id)).size > 1;
+    const pills = [], cards = [];
     data.evidence.forEach((item, index) => {
       const card = el("button", "ev-card");
       card.type = "button";
@@ -921,16 +1066,22 @@ function buildAnswer({ data, previousQuotes }, isLast) {
           <span class="ev-source"><i data-lucide="${sourceIcon(item.source_type)}"></i><span>${escapeHtml(item.source_title)}</span></span>
           <span class="ev-page"><i data-lucide="arrow-up-right"></i>${escapeHtml(locationLabel(item))}</span>
           <span class="ev-gone"><i data-lucide="file-x"></i>${t("doc_gone")}</span>
-          <span class="ev-verified"><i data-lucide="check"></i>${t("verified")}</span>
         </div>`;
-      card.addEventListener("click", () => {
-        document.querySelectorAll(".ev-card.active").forEach((c) => c.classList.remove("active"));
-        card.classList.add("active", "expanded");
+      const pill = sourcePill(index, locationLabel(item), `${item.source_title}: “${item.quote}”`, manyDocs ? item.source_title : "");
+      pill.dataset.docId = item.doc_id;
+      // Seçili işaret yalnızca panelde açılan kaynakta: web sayfası yeni sekmede açılır, silinmiş belge açılmaz
+      const open = () => {
+        if (item.source_type !== "web" && documentExists(item.doc_id)) markActiveSource(card, pill);
         openEvidence(item);
+      };
+      card.addEventListener("click", () => {
+        open();
         // Sohbet sütunu daralınca tıklanan kart ekranda kalsın
         requestAnimationFrame(() => card.scrollIntoView({ block: "nearest", behavior: "smooth" }));
       });
-      box.appendChild(card);
+      pill.addEventListener("click", open);
+      pills.push(pill);
+      cards.push(card);
       const video = item.source_type === "youtube" ? findDocument(item.doc_id) : null;
       const page = item.source_type === "web" ? webSourceUrl(findDocument(item.doc_id)) : null;
       if (video && video.video_id) {   // gömülü oynatıcı açılmasa da çalışan bağlantı
@@ -940,7 +1091,7 @@ function buildAnswer({ data, previousQuotes }, isLast) {
         link.rel = "noopener";
         link.dataset.docId = item.doc_id;
         link.textContent = t("youtube_link", { time: formatTime(item.location) });
-        box.appendChild(link);
+        cards.push(link);
       } else if (page) {               // web sayfası panelde değil yeni sekmede açılır
         const link = el("a", "ev-yt-link");
         link.href = textFragmentUrl(page, item.match_text || item.quote);
@@ -948,15 +1099,15 @@ function buildAnswer({ data, previousQuotes }, isLast) {
         link.rel = "noopener noreferrer";
         link.dataset.docId = item.doc_id;
         link.textContent = t("web_link");
-        box.appendChild(link);
+        cards.push(link);
       }
     });
-    bubble.appendChild(box);
+    bubble.appendChild(buildSourceBox(entry, "doc", `<i data-lucide="quote"></i>${t("sources")}`, "tip_sources", pills, cards));
   }
   const note = ocrNote(data.evidence);
   if (note) bubble.appendChild(note);
 
-  if (data.web_answer) bubble.appendChild(buildWebSection(data));
+  if (data.web_answer) bubble.appendChild(buildWebSection(entry, data));
   if (data.web_notice) {
     bubble.appendChild(el("div", "web-note", `<i data-lucide="info"></i><span>${escapeHtml(data.web_notice)}</span>`));
   }
@@ -964,7 +1115,7 @@ function buildAnswer({ data, previousQuotes }, isLast) {
   if (data.explanation) {
     const explain = el("div", "explain");
     explain.innerHTML = `
-      <div class="explain-head"><i data-lucide="lightbulb"></i>${t("explanation_head")} <small>${t("explanation_note")}</small>${infoTip("guide_read_4_text")}</div>
+      <div class="explain-head"><i data-lucide="lightbulb"></i>${t("explanation_head")} <small>${t("explanation_note")}</small>${infoTip("tip_explain")}</div>
       <div class="prose">${renderMarkdown(data.explanation)}</div>`;
     bubble.appendChild(explain);
   }
@@ -1030,9 +1181,8 @@ async function sendMessage(rawText, action = null) {
     renderSelection();
     // Hızlı devam düğmesi yalnızca son cevapta kalsın
     els.thread.querySelectorAll(".actions").forEach((node) => node.remove());
-    finishThinking(pending, { kind: "answer", data: response, previousQuotes: state.lastQuotes });
+    finishThinking(pending, { kind: "answer", data: response });
     markDeletedEvidence();
-    state.lastQuotes = quoteSet(response.evidence);
     loadChats();
   } catch (error) {
     if (error.code === "chat_not_found") {   // sohbet silinmiş: sonraki soru yeni sohbet açar
@@ -1056,7 +1206,6 @@ function newChat() {
   stopAnalysisPolling();
   state.chatId = null;
   state.chatDocIds = [];
-  state.lastQuotes = null;
   state.hasMessages = false;
   state.entries = [];
   renderSelection();
@@ -1145,7 +1294,7 @@ function setTab(name) {
   const docs = name === "docs";
   els.tabDocs.classList.toggle("active", docs);
   els.tabChats.classList.toggle("active", !docs);
-  els.docList.hidden = !docs;
+  els.docsPanel.hidden = !docs;
   els.chatList.hidden = docs;
 }
 
@@ -1164,7 +1313,7 @@ function renderChats() {
         <div class="chat-title">${escapeHtml(title)}</div>
         <div class="chat-sub">${escapeHtml(timeAgo(chat.updated_at))} · ${plural("questions", questions)} · ${plural("documents", chat.doc_ids.length)}</div>
       </div>
-      <button class="doc-open row-delete" type="button" title="${t("chat_delete")}"><i data-lucide="trash-2"></i></button>`;
+      <span class="row-actions"><button class="doc-open row-delete" type="button" title="${t("chat_delete")}"><i data-lucide="trash-2"></i></button></span>`;
     li.addEventListener("click", () => openChat(chat.chat_id));
     li.querySelector(".row-delete").addEventListener("click", (event) => {
       event.stopPropagation();
@@ -1172,6 +1321,7 @@ function renderChats() {
     });
     els.chatList.appendChild(li);
   }
+  renderHeadTitle();
   icons();
 }
 
@@ -1235,7 +1385,6 @@ async function openChat(chatId) {
   startThread();
   if (analysis) showAnalysis(analysis);
 
-  let previousQuotes = null;
   for (const message of history.messages) {
     if (message.role === "user") {
       appendUserMessage(message.content);
@@ -1252,13 +1401,10 @@ async function openChat(chatId) {
         web_evidence: message.web_evidence,
         web_notice: message.web_notice,
       },
-      previousQuotes,
     });
-    previousQuotes = quoteSet(message.evidence);
   }
   // Her balon çizilirken o an sonuncuydu; düğme yalnızca gerçek son cevapta kalsın
   state.entries.slice(0, -1).forEach(renderEntry);
-  state.lastQuotes = previousQuotes;
   markDeletedEvidence();
 
   renderChats();
@@ -1307,7 +1453,11 @@ els.input.addEventListener("keydown", (event) => {
 });
 els.send.addEventListener("click", () => sendMessage());
 els.webToggle.checked = storage.get(WEB_KEY) === "on";
-els.webToggle.addEventListener("change", () => storage.set(WEB_KEY, els.webToggle.checked ? "on" : "off"));
+els.webNotice.hidden = !els.webToggle.checked;
+els.webToggle.addEventListener("change", () => {
+  storage.set(WEB_KEY, els.webToggle.checked ? "on" : "off");
+  els.webNotice.hidden = !els.webToggle.checked;
+});
 els.newChat.addEventListener("click", newChat);
 els.modeButtons.forEach((button) => button.addEventListener("click", () => setMode(button.dataset.mode)));
 els.viewerClose.addEventListener("click", closeViewer);
@@ -1319,20 +1469,56 @@ els.tabDocs.addEventListener("click", () => setTab("docs"));
 els.tabChats.addEventListener("click", () => setTab("chats"));
 els.railExpand.addEventListener("click", toggleSidebar);
 els.railNewChat.addEventListener("click", newChat);
-els.railUpload.addEventListener("click", () => els.fileInput.click());
+els.railUpload.addEventListener("click", openAddDialog);
+els.addSource.addEventListener("click", openAddDialog);
+els.addClose.addEventListener("click", closeAddDialog);
+// Pencerenin dışına tıklama kapatır: iç boşluk da pencerenin kendisi sayıldığı için konuma bakılır; basış da dışarıda olmalı
+// (alandaki yazıyı seçerken fare dışarıda bırakılırsa kapanmaz)
+let addPressOutside = false;
+function outsideAddDialog(event) {
+  const r = els.addDialog.getBoundingClientRect();
+  return event.target === els.addDialog
+    && (event.clientX < r.left || event.clientX > r.right || event.clientY < r.top || event.clientY > r.bottom);
+}
+els.addDialog.addEventListener("pointerdown", (event) => { addPressOutside = outsideAddDialog(event); });
+els.addDialog.addEventListener("click", (event) => {
+  if (addPressOutside && outsideAddDialog(event)) closeAddDialog();
+  addPressOutside = false;
+});
 els.fileInput.addEventListener("change", () => uploadFile(els.fileInput.files[0]));
-els.ytForm.addEventListener("submit", (event) => addLink(event, LINK_SOURCES.youtube));
-els.webForm.addEventListener("submit", (event) => addLink(event, LINK_SOURCES.web));
+els.linkInput.addEventListener("input", () => {
+  clearAddError();
+  renderLinkKind();
+});
+els.linkForm.addEventListener("submit", addLink);
+// Karşılama ekranı ve hukuk kartındaki düğmeler; telefonda açık kenarın dışına dokunmak kenarı kapatır
+document.addEventListener("click", (event) => {
+  if (event.target.closest("[data-add-source]")) openAddDialog();
+  if (event.target.closest("[data-open-menu]")) {
+    els.app.classList.add("menu-open");
+    return;
+  }
+  if (event.target === els.app && els.app.classList.contains("menu-open")) els.app.classList.remove("menu-open");
+});
 
-["dragenter", "dragover"].forEach((type) => els.dropzone.addEventListener(type, (event) => {
-  event.preventDefault();
-  els.dropzone.classList.add("drag");
-}));
-["dragleave", "drop"].forEach((type) => els.dropzone.addEventListener(type, (event) => {
-  event.preventDefault();
-  els.dropzone.classList.remove("drag");
-}));
-els.dropzone.addEventListener("drop", (event) => uploadFile(event.dataTransfer.files[0]));
+// PDF sürükleyip bırakma: penceredeki alana ya da kenardaki belge listesine
+function acceptDrop(zone) {
+  ["dragenter", "dragover"].forEach((type) => zone.addEventListener(type, (event) => {
+    if (![...(event.dataTransfer?.types || [])].includes("Files")) return;
+    event.preventDefault();
+    zone.classList.add("drag");
+  }));
+  zone.addEventListener("dragleave", (event) => {
+    if (!zone.contains(event.relatedTarget)) zone.classList.remove("drag");
+  });
+  zone.addEventListener("drop", (event) => {
+    event.preventDefault();
+    zone.classList.remove("drag");
+    uploadFile(event.dataTransfer.files[0]);
+  });
+}
+acceptDrop(els.dropzone);
+acceptDrop(els.docsPanel);
 document.addEventListener("keydown", (event) => {
   if (event.key === "Escape" && els.app.classList.contains("viewer-open")) closeViewer();
 });

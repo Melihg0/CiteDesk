@@ -8,19 +8,19 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Source+Serif+4:ital,wght@0,400;0,600;1,400&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/static/style.css?v=17">
+  <link rel="stylesheet" href="/static/style.css?v=18">
 </head>
 <body>
   <div class="app" id="app">
 
-    <!-- Sol: marka, yükleme, belge listesi -->
+    <!-- Sol: marka, belge ve sohbet listesi -->
     <aside class="sidebar" id="sidebar">
       <!-- Kapalı kenar: yalnızca ikon şeridi -->
       <nav class="rail">
         <span class="brand-mark"><i data-lucide="quote"></i></span>
         <button class="rail-btn" id="railExpand" type="button" data-tip="Kenarı aç" data-i18n-tip="expand_sidebar"><i data-lucide="panel-left-open"></i></button>
-        <button class="rail-btn" id="railNewChat" type="button" data-tip="Yeni sohbet" data-i18n-tip="new_chat"><i data-lucide="message-square-plus"></i></button>
-        <button class="rail-btn" id="railUpload" type="button" data-tip="PDF yükle" data-i18n-tip="upload_pdf"><i data-lucide="cloud-upload"></i></button>
+        <button class="rail-btn" id="railNewChat" type="button" data-tip="Yeni sohbet" data-i18n-tip="new_chat"><i data-lucide="square-pen"></i></button>
+        <button class="rail-btn" id="railUpload" type="button" data-tip="Kaynak ekle" data-i18n-tip="add_source"><i data-lucide="plus"></i></button>
         <span class="rail-count" id="railCount" data-tip="Seçili belge">0</span>
       </nav>
 
@@ -28,56 +28,37 @@
       <div class="sidebar-full">
       <div class="brand">
         <span class="brand-mark"><i data-lucide="quote"></i></span>
-        <div class="brand-text">
-          <div class="brand-name">CiteDesk</div>
-          <div class="brand-tag" data-i18n="brand_tag">Kaynak gösteren asistan</div>
-        </div>
+        <div class="brand-name">CiteDesk</div>
         <button class="icon-btn collapse-btn" id="collapseBtn" type="button" title="Kenarı kapat" data-i18n-title="collapse_sidebar">
           <i data-lucide="panel-left-close"></i>
         </button>
       </div>
 
       <button class="btn btn-ghost new-chat" id="newChatBtn" type="button">
-        <i data-lucide="message-square-plus"></i> <span data-i18n="new_chat">Yeni sohbet</span>
+        <i data-lucide="square-pen"></i> <span data-i18n="new_chat">Yeni sohbet</span>
       </button>
-
-      <label class="dropzone" id="dropzone">
-        <input type="file" accept="application/pdf,.pdf" id="fileInput" hidden>
-        <span class="dz-icon"><i data-lucide="cloud-upload"></i></span>
-        <span class="dz-text">
-          <span class="dz-title" data-i18n="upload_pdf">PDF yükle</span>
-          <span class="dz-sub" data-i18n="upload_hint">Tıkla ya da sürükle · en fazla 100 sayfa, 20 MB</span>
-        </span>
-      </label>
-      <form class="yt-add" id="ytForm" autocomplete="off">
-        <input type="text" id="ytInput" inputmode="url" maxlength="2000" placeholder="YouTube bağlantısı yapıştırın" data-i18n-placeholder="youtube_placeholder">
-        <button class="btn btn-ghost" id="ytButton" type="submit"><i data-lucide="circle-play"></i> <span data-i18n="link_add">Ekle</span></button>
-        <span class="yt-hint" data-i18n="youtube_hint">En fazla 180 dk · altyazısız videoda 30 dk</span>
-      </form>
-      <form class="yt-add" id="webForm" autocomplete="off">
-        <input type="text" id="webInput" inputmode="url" maxlength="2000" placeholder="Web sayfası adresi yapıştırın" data-i18n-placeholder="web_placeholder">
-        <button class="btn btn-ghost" id="webButton" type="submit"><i data-lucide="globe"></i> <span data-i18n="link_add">Ekle</span></button>
-        <span class="yt-hint" data-i18n="web_hint">Yalnızca HTML sayfaları · JavaScript ile oluşan sayfalar desteklenmez</span>
-      </form>
-      <p class="data-notice"><span data-i18n="data_notice">Belgeleriniz yapay zeka ile işlenir ve 24 saat sonra silinir.</span> <span data-i18n="data_notice_web">Web araması açıkken soru metniniz arama sağlayıcısına da gönderilir.</span></p>
 
       <!-- Sekmeler: seçili liste kenarın bütün yüksekliğini kullanır -->
       <div class="tabs" role="tablist">
         <button class="tab active" id="tabDocs" type="button" role="tab" data-tab="docs">
-          <i data-lucide="files"></i> <span data-i18n="tab_documents">Belgeler</span> <span class="tab-count" id="selCount">0/5</span>
+          <span data-i18n="tab_documents">Belgeler</span> <span class="tab-count" id="selCount">0/5</span>
         </button>
         <button class="tab" id="tabChats" type="button" role="tab" data-tab="chats">
-          <i data-lucide="messages-square"></i> <span data-i18n="tab_chats">Sohbetler</span> <span class="tab-count" id="chatCount">0</span>
+          <span data-i18n="tab_chats">Sohbetler</span> <span class="tab-count" id="chatCount">0</span>
         </button>
       </div>
-      <ul class="doc-list" id="docList"></ul>
+      <div class="docs-panel" id="docsPanel">
+        <button class="add-source" id="addSourceBtn" type="button" aria-haspopup="dialog">
+          <i data-lucide="plus"></i><span data-i18n="add_source">Kaynak ekle</span>
+        </button>
+        <ul class="doc-list" id="docList"></ul>
+        <div class="drop-hint" aria-hidden="true"><i data-lucide="file-up"></i><span data-i18n="drop_pdf">PDF'i bırakın</span></div>
+      </div>
       <ul class="chat-list" id="chatList" hidden></ul>
 
-      <div class="quota" id="quota" hidden></div>
-
       <div class="sidebar-foot">
-        <i data-lucide="badge-check"></i>
-        <span data-i18n="verified_foot">Alıntılar belgede birebir doğrulanır; doğrulanamayan alıntı gösterilmez.</span>
+        <div class="quota" id="quota" hidden></div>
+        <p class="data-notice" data-i18n="data_notice">Belgeler yapay zekâ ile işlenir, 24 saat sonra silinir.</p>
       </div>
       </div>
     </aside>
@@ -88,7 +69,7 @@
         <button class="icon-btn only-mobile" id="menuBtn" type="button" title="Belgeler" data-i18n-title="tab_documents">
           <i data-lucide="panel-left"></i>
         </button>
-        <div class="chips" id="selectedChips"></div>
+        <div class="head-title" id="chatTitle"></div>
         <div class="mode-switch" role="group" aria-label="Sohbet modu" data-i18n-label="mode_switch">
           <button type="button" data-mode="general" aria-pressed="true"><i data-lucide="messages-square"></i><span data-i18n="mode_general">Genel</span></button>
           <button type="button" data-mode="legal" aria-pressed="false" title="Sözleşme analizi ve hukuk sohbeti" data-i18n-title="mode_legal_title"><i data-lucide="scale"></i><span data-i18n="mode_legal">Hukuk</span></button>
@@ -104,9 +85,10 @@
         <div class="thread" id="thread"></div>
       </section>
 
-      <footer class="composer">
+      <footer class="composer" id="composer">
         <div class="composer-box" id="composerBox">
-          <textarea id="input" rows="1" maxlength="2000" placeholder="Önce soldan bir belge seçin"></textarea>
+          <div class="chips" id="selectedChips"></div>
+          <textarea id="input" rows="1" maxlength="2000" placeholder="Soru sormak için belge seçin"></textarea>
           <div class="composer-row">
             <div class="composer-tools">
               <label class="web-toggle" id="webToggleLabel" title="Açıkken, gerekli görülen sorularda web'de de arama yapılır" data-i18n-title="web_toggle_title">
@@ -120,7 +102,7 @@
             </button>
           </div>
         </div>
-        <p class="disclaimer"><span data-i18n="disclaimer_before">Kaynak kartları belgeden birebir alıntıdır;</span> <b data-i18n="disclaimer_bold">açıklama</b> <span data-i18n="disclaimer_after">kutusu genel bilgidir, belgede yazmaz.</span></p>
+        <p class="web-notice" id="webNotice" data-i18n="data_notice_web" hidden>Web araması açık: sorunuz arama sağlayıcısına da gönderilir.</p>
       </footer>
     </main>
 
@@ -143,13 +125,38 @@
     </aside>
   </div>
 
+  <!-- Kaynak ekleme penceresi: PDF ya da tek bağlantı kutusu (YouTube / web sayfası kendiliğinden anlaşılır) -->
+  <dialog class="add-dialog" id="addDialog" aria-labelledby="addTitle">
+    <div class="add-head">
+      <h2 id="addTitle" data-i18n="add_source">Kaynak ekle</h2>
+      <button class="icon-btn" id="addClose" type="button" title="Kapat" data-i18n-title="viewer_close"><i data-lucide="x"></i></button>
+    </div>
+    <label class="dropzone" id="dropzone">
+      <input type="file" accept="application/pdf,.pdf" id="fileInput" hidden>
+      <span class="dz-icon"><i data-lucide="file-up"></i></span>
+      <span class="dz-title" data-i18n="upload_pdf">PDF yükle</span>
+      <span class="dz-sub" data-i18n="upload_hint">Sürükleyip bırakın ya da tıklayıp seçin</span>
+      <span class="dz-limit" data-i18n="upload_limit">En fazla 100 sayfa · 20 MB</span>
+    </label>
+    <div class="add-or"><span data-i18n="add_or_link">ya da bağlantı yapıştırın</span></div>
+    <form class="link-add" id="linkForm" autocomplete="off">
+      <span class="link-field">
+        <span class="link-kind" id="linkKind"><i data-lucide="link"></i></span>
+        <input type="text" id="linkInput" inputmode="url" maxlength="2000" placeholder="YouTube videosu ya da web sayfası adresi" data-i18n-placeholder="link_placeholder">
+      </span>
+      <button class="btn btn-primary" id="linkButton" type="submit"><span data-i18n="link_add">Ekle</span></button>
+    </form>
+    <p class="link-hint" id="linkHint"></p>
+    <p class="add-error" id="addError" role="alert" hidden></p>
+  </dialog>
+
   <div class="toasts" id="toasts"></div>
 
   <script src="https://unpkg.com/lucide@1.84.0/dist/umd/lucide.min.js"
           integrity="sha384-6NAjx1VWrMhUhA82BDBOEYSSoXeo3mEmdrb2DRLz1ZDbqxH0zDd1rdsrBWQ60Xme" crossorigin="anonymous"></script>
-  <script src="/static/i18n.js?v=12"></script>
-  <script src="/static/viewer.js?v=5"></script>
-  <script src="/static/app.js?v=16"></script>
-  <script src="/static/guide.js?v=3"></script>
+  <script src="/static/i18n.js?v=13"></script>
+  <script src="/static/viewer.js?v=6"></script>
+  <script src="/static/app.js?v=18"></script>
+  <script src="/static/guide.js?v=4"></script>
 </body>
 </html>
