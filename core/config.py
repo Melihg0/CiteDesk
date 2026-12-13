@@ -297,7 +297,7 @@ class Settings:
     EMBED_QUERY_RESERVE_TOKENS: int = 1300
     EMBED_QUERY_RESERVE_TEXTS: int = 10
     EMBED_QUERY_MAX_WAIT_SECONDS: int = 20  # Sorgu bütçe bulamazsa en fazla bu kadar bekler, sonra hata
-    EMBED_QUERY_DAILY_RESERVE: int = 80     # Her Gemini modelinin günlük hakkından sohbet sorgularına ayrılan metin sayısı
+    EMBED_QUERY_DAILY_RESERVE: int = 150    # Her Gemini modelinin günlük hakkından sohbet sorgularına ayrılan metin sayısı
     TOP_K_CHUNKS: int = 4          # Soru sorulduğunda Qdrant'tan çekilecek en alakalı parça sayısı
     QDRANT_UPSERT_BATCH_SIZE: int = 64  # Tek upsert isteğinde gönderilen en fazla nokta
     QDRANT_SCROLL_PAGE_SIZE: int = 128  # Belgenin bütün chunk'ları okunurken tek istekte gelen en fazla nokta
