@@ -550,7 +550,7 @@ function renderLinkKind() {
   const source = linkSource(els.linkInput.value);
   els.linkKind.classList.toggle("known", Boolean(source));
   els.linkKind.innerHTML = `<i data-lucide="${source ? source.icon : "link"}"></i>`;
-  els.linkHint.textContent = t(source ? source.hintKey : "link_hint");
+  els.linkHint.textContent = source ? t(source.hintKey) : "";
   icons();
 }
 
