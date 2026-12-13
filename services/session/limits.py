@@ -87,7 +87,7 @@ def normalize_ip(host: str | None) -> str:
 @contextmanager
 def reserve_upload(session_id: str, client_ip: str) -> Iterator[UploadTicket | None]:
     """
-    Bir yükleme hakkı ayırır ve kaydını (sınırlar kapalıysa None) verir; hak ya da reddedilen yükleme payı bitmişse
+    Bir yükleme hakkı ayırır ve kaydını (sınırlar kapalıysa None) verir; hak, belge parçası bütçesi ya da reddedilen yükleme payı bitmişse
     TooManyRequestsError. Blok hata verirse (yükleme kabul edilmezse) hak ve blokta harcanan belge parçaları geri bırakılır;
     CostlyInputError'da hak bırakılmaz. Girdisi reddedilen yükleme (InvalidInputError, FileTooLargeError) ayrıca reddedilen
     yükleme sayacına yazılır. Kabul edilip arka planda işlenemeyen yüklemenin hakları refund_failed_upload ile geri verilir.
@@ -95,7 +95,7 @@ def reserve_upload(session_id: str, client_ip: str) -> Iterator[UploadTicket | N
     if not settings.LIMITS_ENABLED:
         yield None
         return
-    stamp: float = _consume(UPLOAD, session_id, client_ip, also_check=REJECTED_UPLOAD)
+    stamp: float = _consume(UPLOAD, session_id, client_ip, also_check=(REJECTED_UPLOAD, PARTS))
     ticket = UploadTicket(session_id, client_ip, stamp)
     try:
         yield ticket
@@ -278,17 +278,17 @@ def _active(key: tuple[str, str], now: float) -> deque[float]:
     return window
 
 
-def _consume(action: str, session_id: str, client_ip: str, also_check: str | None = None) -> float:
+def _consume(action: str, session_id: str, client_ip: str, also_check: tuple[str, ...] = ()) -> float:
     """
     Oturum ve IP sayacında yer varsa ikisine de bir kayıt ekler ve zamanını döndürür; biri doluysa
-    hiçbirine eklemeden TooManyRequestsError fırlatır. also_check verilirse o sayacın da dolu olmaması gerekir
-    (ona kayıt eklenmez).
+    hiçbirine eklemeden TooManyRequestsError fırlatır. also_check'teki sayaçların da dolu olmaması gerekir
+    (onlara kayıt eklenmez).
     """
     keys: list[tuple[str, str]] = _keys(action, session_id, client_ip)
     with _lock:
         now: float = _now()
-        if also_check:
-            _ensure_room(also_check, _keys(also_check, session_id, client_ip), now)
+        for checked in also_check:
+            _ensure_room(checked, _keys(checked, session_id, client_ip), now)
         _ensure_room(action, keys, now)
         _append(keys, now)
         return now

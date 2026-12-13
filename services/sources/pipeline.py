@@ -96,7 +96,7 @@ def upload_pdf(session_id: str, filename: str | None, uploaded_file: BinaryIO, t
     title: str = clean_title(filename)
     if not title.lower().endswith(".pdf"):
         raise InvalidInputError("pdf_only")
-    _ensure_queue_has_room(session_id)
+    _ensure_queue_has_room(session_id, check_session=False)   # oturum payı, aynı PDF kontrolünden sonra (submit_source)
 
     doc_id: str = str(uuid.uuid4())
     pdf_path: str = save_uploaded_pdf(doc_id, uploaded_file)
@@ -129,14 +129,14 @@ def upload_web(session_id: str, url: str, ticket: UploadTicket | None = None) ->
     return submit_source(str(uuid.uuid4()), session_id, "web", _tidy_text_title(urlsplit(url).hostname), url, ticket)
 
 
-def _ensure_queue_has_room(session_id: str) -> None:
+def _ensure_queue_has_room(session_id: str, check_session: bool = True) -> None:
     """
-    Bekleyen belge sayısı sınıra ulaştıysa ya da oturumun işlenen belgesi kendi sınırına ulaştıysa TooManyRequestsError
-    (dosya kaydedilmeden ya da iş verilmeden).
+    Bekleyen belge sayısı sınıra ulaştıysa ya da (check_session açıkken) oturumun işlenen belgesi kendi sınırına
+    ulaştıysa TooManyRequestsError (dosya kaydedilmeden ya da iş verilmeden).
     """
     if count_documents_by_status(settings.DOC_STATUS_PROCESSING) >= settings.UPLOAD_MAX_PENDING_DOCUMENTS:
         raise TooManyRequestsError("upload_queue_full")
-    if count_session_documents_by_status(session_id, settings.DOC_STATUS_PROCESSING) >= settings.UPLOAD_MAX_PENDING_PER_SESSION:
+    if check_session and count_session_documents_by_status(session_id, settings.DOC_STATUS_PROCESSING) >= settings.UPLOAD_MAX_PENDING_PER_SESSION:
         raise TooManyRequestsError("upload_session_busy", limit=settings.UPLOAD_MAX_PENDING_PER_SESSION)
 
 
