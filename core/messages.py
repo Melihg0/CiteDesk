@@ -35,6 +35,26 @@ MESSAGES: dict[str, dict[str, str]] = {
         "tr": "Bu istek başka bir siteden gönderildiği için kabul edilmedi.",
         "en": "This request was rejected because it was sent from another site.",
     },
+    "limit_parts": {
+        "tr": "Günlük belge işleme kapasitenize ulaştınız. Yeni belge ekleme hakkınız yaklaşık {hours} saat içinde yenilenecek.",
+        "en": "You have reached your daily document processing capacity. You can add new documents again in about {hours} hours.",
+    },
+    "limit_parts_document": {
+        "tr": "Bu belgenin uzunluğu bugün kalan işleme kapasitenizi aşıyor. Bu belgeyi yaklaşık {hours} saat sonra ekleyebilirsiniz.",
+        "en": "This document is longer than your remaining processing capacity for today. You can add it in about {hours} hours.",
+    },
+    "limit_analyses": {
+        "tr": "24 saatlik hukuk analizi hakkınız doldu ({limit} analiz). Yaklaşık {hours} saat sonra tekrar deneyin.",
+        "en": "You have used your {limit} legal analyses for 24 hours. Try again in about {hours} h.",
+    },
+    "limit_analyses_global": {
+        "tr": "Hukuk analizi servisi bugün çok yoğun kullanıldı. Yaklaşık {hours} saat sonra tekrar deneyin.",
+        "en": "The legal analysis service has been heavily used today. Try again in about {hours} h.",
+    },
+    "upload_session_busy": {
+        "tr": "Aynı anda en fazla {limit} belge işlenebilir. Biri bitince yenisini ekleyebilirsiniz.",
+        "en": "At most {limit} documents can be processed at once. You can add another when one finishes.",
+    },
     "limit_rejected_uploads": {
         "tr": "Son 24 saatte çok sayıda yükleme reddedildi ({limit}). Yaklaşık {hours} saat sonra tekrar deneyin.",
         "en": "Too many uploads were rejected in the last 24 hours ({limit}). Try again in about {hours} h.",

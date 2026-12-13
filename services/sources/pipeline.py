@@ -24,7 +24,9 @@ from core.messages import encode_message
 from db.documents import (
     count_documents_by_status,
     count_pending_ocr_documents,
+    count_session_documents_by_status,
     find_document_by_location,
+    find_pdf_by_name_and_pages,
     mark_document_failed,
     mark_document_ready,
     save_document_record,
@@ -34,7 +36,7 @@ from db.documents import (
 )
 from services.chat.document_summary import generate_initial_summary
 from services.embedding.service import generate_document_embeddings
-from services.session.limits import UploadTicket, refund_failed_upload
+from services.session.limits import UploadTicket, charge_parts, refund_failed_upload, release_upload, use_upload_ticket
 from services.sources.library import discard_failed_document
 from services.sources.chunking import chunk_timed_lines
 from services.sources.pdf import check_pdf, extract_scanned_pdf, remove_pdf, save_uploaded_pdf, stop_pdf_processes
@@ -94,39 +96,48 @@ def upload_pdf(session_id: str, filename: str | None, uploaded_file: BinaryIO, t
     title: str = clean_title(filename)
     if not title.lower().endswith(".pdf"):
         raise InvalidInputError("pdf_only")
-    _ensure_queue_has_room()
+    _ensure_queue_has_room(session_id)
 
     doc_id: str = str(uuid.uuid4())
     pdf_path: str = save_uploaded_pdf(doc_id, uploaded_file)
     try:
-        return submit_source(doc_id, session_id, "pdf", title, pdf_path, ticket)
+        response: dict = submit_source(doc_id, session_id, "pdf", title, pdf_path, ticket)
     except BaseException:
         remove_pdf(doc_id)
         raise
+    if response["already_added"]:   # oturumda aynı PDF var: yeni dosya ve harcanan haklar bırakılır, ret sayılmaz
+        remove_pdf(doc_id)
+        release_upload(ticket)
+    return response
 
 
 def upload_youtube(session_id: str, video_id: str, ticket: UploadTicket | None = None) -> dict:
     """
     YouTube videosunu ortak akışa verir. Başlık, metin arka planda getirilirken gerçek başlıkla değişir;
-    o zamana kadar video kimliğidir. Sıra doluysa TooManyRequestsError. Yükleme cevabını döndürür.
+    o zamana kadar video kimliğidir. Sıra ya da oturumun işlem payı doluysa TooManyRequestsError. Yükleme cevabını döndürür.
     """
-    _ensure_queue_has_room()
+    _ensure_queue_has_room(session_id)
     return submit_source(str(uuid.uuid4()), session_id, "youtube", video_id, build_watch_url(video_id), ticket)
 
 
 def upload_web(session_id: str, url: str, ticket: UploadTicket | None = None) -> dict:
     """
     Web sayfasını ortak akışa verir (url parse_web_upload_url'den geçmiş olmalı). Başlık, sayfa arka planda
-    getirilirken sayfanın başlığıyla değişir; o zamana kadar alan adıdır. Sıra doluysa TooManyRequestsError.
+    getirilirken sayfanın başlığıyla değişir; o zamana kadar alan adıdır. Sıra ya da oturumun işlem payı doluysa TooManyRequestsError.
     """
-    _ensure_queue_has_room()
+    _ensure_queue_has_room(session_id)
     return submit_source(str(uuid.uuid4()), session_id, "web", _tidy_text_title(urlsplit(url).hostname), url, ticket)
 
 
-def _ensure_queue_has_room() -> None:
-    """Bekleyen belge sayısı sınıra ulaştıysa TooManyRequestsError (dosya kaydedilmeden ya da iş verilmeden)."""
+def _ensure_queue_has_room(session_id: str) -> None:
+    """
+    Bekleyen belge sayısı sınıra ulaştıysa ya da oturumun işlenen belgesi kendi sınırına ulaştıysa TooManyRequestsError
+    (dosya kaydedilmeden ya da iş verilmeden).
+    """
     if count_documents_by_status(settings.DOC_STATUS_PROCESSING) >= settings.UPLOAD_MAX_PENDING_DOCUMENTS:
         raise TooManyRequestsError("upload_queue_full")
+    if count_session_documents_by_status(session_id, settings.DOC_STATUS_PROCESSING) >= settings.UPLOAD_MAX_PENDING_PER_SESSION:
+        raise TooManyRequestsError("upload_session_busy", limit=settings.UPLOAD_MAX_PENDING_PER_SESSION)
 
 
 def find_existing_youtube_upload(session_id: str, video_id: str) -> dict | None:
@@ -157,8 +168,11 @@ def submit_source(
 ) -> dict:
     """
     İstek içindeki hızlı işleri yapar (türün kontrolü, chunk'lama, 'processing' kaydı), kalanını
-    arka plana verir ve yükleme cevabını döndürür. Sıra (taranmış belgede OCR sırası) doluysa TooManyRequestsError.
-    Arka plan işi başarısız olursa ticket'taki yükleme hakkı geri verilir.
+    arka plana verir ve yükleme cevabını döndürür. Sıra (taranmış belgede OCR sırası) ya da oturumun işlem payı doluysa
+    TooManyRequestsError. Sayfa sayısı istekte bilinen kaynakta (PDF) sayfa kadar belge parçası ticket'ın bütçesinden
+    düşülür (taranmış PDF'te OCR başlamadan); oturumda aynı adlı ve aynı sayfa sayılı PDF zaten varsa kayıt açılmaz,
+    hiçbir hak düşülmez ve o belgenin cevabı (already_added=True) döner. Arka plan işi başarısız olursa ticket'taki
+    haklar geri verilir.
     """
     source: SourceType = SOURCE_TYPES[source_type]
     page_count, pages = source.check(location)
@@ -167,9 +181,20 @@ def submit_source(
     scanned: bool = pages is None and source.extract_scanned is not None
 
     with _queue_lock:
-        _ensure_queue_has_room()   # istekteki ilk kontrolden sonra başka yüklemeler sırayı doldurmuş olabilir
+        if source_type == "pdf" and (existing := find_pdf_by_name_and_pages(session_id, title, page_count)):
+            return {
+                "status": existing["status"],
+                "doc_id": existing["doc_id"],
+                "title": existing["title"],
+                "total_pages": existing["page_count"],
+                "total_chunks": existing["chunk_count"],
+                "already_added": True,
+            }
+        _ensure_queue_has_room(session_id)   # istekteki ilk kontrolden sonra başka yüklemeler sırayı doldurmuş olabilir
         if scanned and count_pending_ocr_documents() >= settings.OCR_MAX_PENDING_DOCUMENTS:
             raise TooManyRequestsError("ocr_queue_full")
+        if page_count:
+            charge_parts(ticket, page_count)
         save_document_record(
             doc_id=doc_id,
             session_id=session_id,
@@ -247,15 +272,20 @@ def process_document_in_background(
     """
     Yüklemenin yavaş kısmı: (gerekirse metin çıkarma ve chunk'lama), embedding, Qdrant kaydı, kelime araması
     tablosu, ön özet, 'ready' durumu. Ön özet 'ready'den önce üretilir; belge hazır göründüğünde özeti de yazılmış olur.
-    Özet hatası belgeyi bozmaz. Başka bir hatada belge 'failed' olur, hata log'a yazılır; yazılmış
-    Qdrant noktaları, kelime araması satırları ve dosyası silinir, yükleme hakkı geri verilir.
+    Uzunluğu ancak getirilince bilinen kaynak (web sayfası) chunk sayısı kadar belge parçası harcar; YouTube kendi süresiyle
+    extract içinde harcar. Bütçe yetmezse belge işlenmeden 'failed' olur. Özet hatası belgeyi bozmaz. Başka bir hatada
+    belge 'failed' olur, hata log'a yazılır; yazılmış Qdrant noktaları, kelime araması satırları ve dosyası silinir,
+    yükleme hakları geri verilir.
     """
     written_collection: str | None = None  # Qdrant'a yazma başladıysa noktaların bulunabileceği koleksiyon
     try:
         if chunks is None:
-            extracted: ExtractedSource = SOURCE_TYPES[source_type].extract(location)
+            with use_upload_ticket(ticket):
+                extracted: ExtractedSource = SOURCE_TYPES[source_type].extract(location)
             title = _adopt_extracted_title(doc_id, title, extracted.title)
             chunks = _chunk_pages(source_type, extracted.parts)
+            if ticket is not None and not ticket.part_entries:
+                charge_parts(ticket, len(chunks))
         vectors, used_model = generate_document_embeddings(chunks, title)
         written_collection = settings.EMBEDDING_MODELS[used_model]["collection"]
         target_collection: str = save_document_to_qdrant(doc_id, chunks, vectors, used_model)
@@ -288,7 +318,7 @@ def encode_failure(error: Exception) -> str:
         return encode_message("embedding_quota_daily")
     if isinstance(error, ServiceBusyError):
         return encode_message("service_busy")
-    if isinstance(error, (YouTubeTextUnavailableError, WebFetchError)):
+    if isinstance(error, (YouTubeTextUnavailableError, WebFetchError, TooManyRequestsError)):
         return encode_message(error.message_key, **error.params)
     if isinstance(error, UpstreamError):
         return encode_message("processing_upstream_failed")

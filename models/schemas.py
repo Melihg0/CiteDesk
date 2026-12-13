@@ -333,6 +333,7 @@ class SessionResponse(BaseModel):
     window_hours: int
     uploads: QuotaInfo
     questions: QuotaInfo
+    analyses: QuotaInfo
 
 
 class DocumentStatusResponse(BaseModel):

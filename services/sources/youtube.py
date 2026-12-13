@@ -11,6 +11,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from core.config import settings
 from core.errors import InvalidInputError, YouTubeBlockedError, YouTubeTextUnavailableError
+from services.session.limits import charge_active_parts
 from services.sources.source_types import ExtractedSource
 from services.sources.youtube_download import (
     audio_workdir,
@@ -101,6 +102,11 @@ def _duration_params(duration: int, limit_seconds: int) -> dict[str, int]:
     return {"limit": limit_seconds // 60, "minutes": math.ceil(duration / 60)}
 
 
+def _duration_parts(seconds: int) -> int:
+    """Videonun belge parçası bütçesinden düşeceği parça sayısı (en az 1)."""
+    return max(1, math.ceil(seconds / settings.YOUTUBE_SECONDS_PER_PART))
+
+
 def _text_length(lines: list[dict]) -> int:
     return sum(len(line["text"]) for line in lines)
 
@@ -133,12 +139,16 @@ def _find_video_text(video_id: str) -> ExtractedSource:
     if duration and duration > settings.YOUTUBE_MAX_CAPTION_SECONDS:
         raise InvalidInputError("youtube_too_long", **_duration_params(duration, settings.YOUTUBE_MAX_CAPTION_SECONDS))
 
+    if duration:   # belge parçası bütçesi: altyazı ya da ses indirilmeden önce
+        charge_active_parts(_duration_parts(duration))
     lines: list[dict] | None = fetch_caption_lines(info)
-    # Süre bilinmiyorsa (süre alanı boş) sınır son altyazının zamanıyla uygulanır
-    if lines and not duration and lines[-1]["page_number"] > settings.YOUTUBE_MAX_CAPTION_SECONDS:
-        raise InvalidInputError(
-            "youtube_too_long", **_duration_params(lines[-1]["page_number"], settings.YOUTUBE_MAX_CAPTION_SECONDS)
-        )
+    # Süre bilinmiyorsa (süre alanı boş) sınır ve parça bütçesi son altyazının zamanıyla uygulanır
+    if lines and not duration:
+        if lines[-1]["page_number"] > settings.YOUTUBE_MAX_CAPTION_SECONDS:
+            raise InvalidInputError(
+                "youtube_too_long", **_duration_params(lines[-1]["page_number"], settings.YOUTUBE_MAX_CAPTION_SECONDS)
+            )
+        charge_active_parts(_duration_parts(lines[-1]["page_number"]))
     # Yalnızca ses etiketlerinden ([Müzik]) oluşan altyazı metin sayılmaz
     if not lines or _text_length(lines) < settings.YOUTUBE_MIN_TEXT_CHARS:
         lines = _transcribe_with_whisper(video_id, duration)

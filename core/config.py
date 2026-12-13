@@ -40,8 +40,11 @@ class Settings:
     # Kullanım sınırları: oturum ve IP için ayrı ayrı aynı sayılar, kayan pencere, bellek içi
     LIMITS_ENABLED: bool = True
     LIMIT_WINDOW_SECONDS: int = 24 * 60 * 60
-    LIMIT_UPLOADS: int = 5
+    LIMIT_UPLOADS: int = 15
+    LIMIT_PARTS: int = 400  # 24 saatte işlenen toplam belge parçası (PDF sayfası, YouTube süre dilimi, web chunk'ı); ekranda görünmez
     LIMIT_QUESTIONS: int = 30
+    LIMIT_ANALYSES: int = 5  # oturum ve IP başına 24 saatte hukuk analizi (soru hakkından ayrı)
+    LIMIT_ANALYSES_GLOBAL: int = 75  # bütün ziyaretçiler için 24 saatte hukuk analizi (en pahalı çağrı)
     LIMIT_REJECTED_UPLOADS: int = 20  # dosyası/adresi reddedilen yükleme; dolunca yükleme 429 (hak geri verilse de sayılır)
     LIMIT_IPV6_PREFIX: int = 64  # aynı ön ekteki IPv6 adresleri tek istemci sayılır
     LIMIT_SWEEP_INTERVAL_SECONDS: int = 10 * 60  # süresi geçen sayaç kayıtlarının bütün anahtarlarda atılma aralığı
@@ -161,6 +164,7 @@ class Settings:
     YOUTUBE_ALLOWED_HOSTS: tuple[str, ...] = ("youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com", "youtu.be", "www.youtu.be")
     YOUTUBE_MAX_CAPTION_SECONDS: int = 180 * 60   # altyazısı olan videoda en uzun süre (~65 chunk)
     YOUTUBE_MAX_WHISPER_SECONDS: int = 30 * 60    # sesi Whisper'a gidecek videoda en uzun süre
+    YOUTUBE_SECONDS_PER_PART: int = 168           # belge parçası sınırında bir parça = ~2,8 dk video
     YOUTUBE_MIN_TEXT_CHARS: int = 40              # temizlenince bundan az metin kalan video reddedilir
     YOUTUBE_MAX_TEXT_CHARS: int = 1_000_000       # altyazı/transkript metni üst sınırı (PDF'tekiyle aynı)
     YOUTUBE_INFO_TIMEOUT_SECONDS: int = 45        # yt-dlp video bilgisi (JS çalıştırıcısı kapalı)
@@ -280,6 +284,7 @@ class Settings:
     TITLE_MAX_CHARS: int = 200  # Belge başlığı (dosya adı) üst sınırı; modellere de bu başlık gider
     # Aynı anda tek yükleme işlenir, diğerleri sırada "processing" bekler: iki iş aynı günlük hakkı "yeter" göremez
     UPLOAD_MAX_PARALLEL_JOBS: int = 1
+    UPLOAD_MAX_PENDING_PER_SESSION: int = 3  # bir oturumun aynı anda 'processing' belgesi; aşarsa yükleme 429
     UPLOAD_MAX_PENDING_DOCUMENTS: int = 15  # "processing" durumundaki (çalışan + sırada bekleyen) en fazla belge; dolunca yükleme 429
     # Belge durumları (SQLite documents.status)
     DOC_STATUS_PROCESSING: str = "processing"  # yükleme arka planda sürüyor

@@ -508,10 +508,15 @@ async function uploadFile(file) {
   setUploading(true);
   try {
     const result = await api("/api/documents/upload-pdf", { method: "POST", body: form });
-    state.statusById[result.doc_id] = "processing";
-    // Taranmış belgede sayfaların önce okunacağı söylenir
-    const detail = [plural("pages", result.total_pages), result.total_chunks === null && t("upload_scanned")].filter(Boolean).join(", ");
-    toast("info", t("upload_started"), `${result.title} · ${detail}`);
+    if (result.already_added) {   // oturumda aynı PDF var: hata değil bilgi, yeni belge eklenmez
+      toast("info", t("pdf_already"), result.title);
+      if (result.status === "ready") autoSelect({ doc_id: result.doc_id, source_type: "pdf" });
+    } else {
+      state.statusById[result.doc_id] = "processing";
+      // Taranmış belgede sayfaların önce okunacağı söylenir
+      const detail = [plural("pages", result.total_pages), result.total_chunks === null && t("upload_scanned")].filter(Boolean).join(", ");
+      toast("info", t("upload_started"), `${result.title} · ${detail}`);
+    }
     closeAddDialog();
     await loadDocuments();
   } catch (error) {
