@@ -32,6 +32,15 @@ _blocked_until: float = 0.0   # time.monotonic() değeri; YouTube engeli görül
 _block_lock = threading.Lock()
 
 
+def is_youtube_host(host: str) -> bool:
+    """
+    Adres YouTube'a mı ait: youtube.com ve bütün alt alanları (music., studio. vb.), youtu.be. Web sayfası yolu ve web araması
+    bu adresleri almaz; video olarak yalnızca YOUTUBE_ALLOWED_HOSTS'takiler kabul edilir.
+    """
+    host = (host or "").lower().rstrip(".")
+    return any(host == site or host.endswith(f".{site}") for site in ("youtube.com", "youtu.be"))
+
+
 def parse_youtube_url(url: str) -> str:
     """
     Kullanıcının yazdığı adresten 11 karakterlik video kimliğini çıkarır. Yalnızca izin listesindeki alan

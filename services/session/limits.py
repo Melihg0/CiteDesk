@@ -9,6 +9,7 @@ import time
 from collections import deque
 from collections.abc import Iterator
 from contextlib import contextmanager
+from typing import NamedTuple
 
 from core.config import settings
 from core.errors import CostlyInputError, FileTooLargeError, InvalidInputError, TooManyRequestsError
@@ -16,6 +17,15 @@ from core.errors import CostlyInputError, FileTooLargeError, InvalidInputError, 
 UPLOAD: str = "upload"
 QUESTION: str = "question"
 REJECTED_UPLOAD: str = "rejected_upload"  # dosyası ya da adresi reddedilen yükleme (hak geri verilse de sayılır)
+
+
+class UploadTicket(NamedTuple):
+    """Ayrılan yükleme hakkının kaydı: arka planda işlenemeyen belgenin hakkı bununla geri verilir."""
+
+    session_id: str
+    client_ip: str
+    stamp: float
+
 
 # (işlem, anahtar) -> penceredeki kullanım zamanları, eskiden yeniye
 _events: dict[tuple[str, str], deque[float]] = {}
@@ -42,18 +52,19 @@ def normalize_ip(host: str | None) -> str:
 
 
 @contextmanager
-def reserve_upload(session_id: str, client_ip: str) -> Iterator[None]:
+def reserve_upload(session_id: str, client_ip: str) -> Iterator[UploadTicket | None]:
     """
-    Bir yükleme hakkı ayırır; hak ya da reddedilen yükleme payı bitmişse TooManyRequestsError. Blok hata verirse
-    (yükleme kabul edilmezse) hak geri bırakılır; CostlyInputError'da bırakılmaz. Girdisi reddedilen yükleme
-    (InvalidInputError, FileTooLargeError) ayrıca reddedilen yükleme sayacına yazılır.
+    Bir yükleme hakkı ayırır ve kaydını (sınırlar kapalıysa None) verir; hak ya da reddedilen yükleme payı bitmişse
+    TooManyRequestsError. Blok hata verirse (yükleme kabul edilmezse) hak geri bırakılır; CostlyInputError'da bırakılmaz.
+    Girdisi reddedilen yükleme (InvalidInputError, FileTooLargeError) ayrıca reddedilen yükleme sayacına yazılır.
+    Kabul edilip arka planda işlenemeyen yüklemenin hakkı refund_failed_upload ile geri verilir.
     """
     if not settings.LIMITS_ENABLED:
-        yield
+        yield None
         return
     stamp: float = _consume(UPLOAD, session_id, client_ip, also_check=REJECTED_UPLOAD)
     try:
-        yield
+        yield UploadTicket(session_id, client_ip, stamp)
     except (InvalidInputError, FileTooLargeError) as error:
         _record_rejection(session_id, client_ip)
         if not isinstance(error, CostlyInputError):  # kontrolü pahalıya mal olan dosya hakkı harcar
@@ -62,6 +73,17 @@ def reserve_upload(session_id: str, client_ip: str) -> Iterator[None]:
     except BaseException:
         _release(UPLOAD, session_id, client_ip, stamp)
         raise
+
+
+def refund_failed_upload(ticket: UploadTicket | None) -> None:
+    """
+    Arka planda işlenemeyen yüklemenin hakkını geri verir ve reddedilen yükleme sayacına yazar (işin maliyeti oldu; ret sınırı
+    bunu da sayar). Hak zaten geri verildiyse ya da süresi geçtiyse yalnızca ret yazılır. Sınırlar kapalıyken (None) bir şey yapmaz.
+    """
+    if ticket is None:
+        return
+    _release(UPLOAD, ticket.session_id, ticket.client_ip, ticket.stamp)
+    _record_rejection(ticket.session_id, ticket.client_ip)
 
 
 def ensure_upload_room(session_id: str, client_ip: str) -> None:

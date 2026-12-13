@@ -158,7 +158,7 @@ class Settings:
     # zaman aşımına uğrar). Groq'a giden istekler ve bütçeleri değişmez
     LLM_GEMINI_THINKING_ALLOWANCE_TOKENS: int = 8000
     # YouTube kaynağı (services/sources/youtube*.py): yt-dlp ayrı süreçte çalışır ve süre aşımında sonlandırılır
-    YOUTUBE_ALLOWED_HOSTS: tuple[str, ...] = ("youtube.com", "www.youtube.com", "m.youtube.com", "youtu.be", "www.youtu.be")
+    YOUTUBE_ALLOWED_HOSTS: tuple[str, ...] = ("youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com", "youtu.be", "www.youtu.be")
     YOUTUBE_MAX_CAPTION_SECONDS: int = 180 * 60   # altyazısı olan videoda en uzun süre (~65 chunk)
     YOUTUBE_MAX_WHISPER_SECONDS: int = 30 * 60    # sesi Whisper'a gidecek videoda en uzun süre
     YOUTUBE_MIN_TEXT_CHARS: int = 40              # temizlenince bundan az metin kalan video reddedilir

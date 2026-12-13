@@ -34,6 +34,7 @@ from db.documents import (
 )
 from services.chat.document_summary import generate_initial_summary
 from services.embedding.service import generate_document_embeddings
+from services.session.limits import UploadTicket, refund_failed_upload
 from services.sources.library import discard_failed_document
 from services.sources.chunking import chunk_timed_lines
 from services.sources.pdf import check_pdf, extract_scanned_pdf, remove_pdf, save_uploaded_pdf, stop_pdf_processes
@@ -84,10 +85,11 @@ def clean_title(filename: str | None) -> str:
     return (stem[:max(0, settings.TITLE_MAX_CHARS - len(extension))] + extension)[:settings.TITLE_MAX_CHARS]
 
 
-def upload_pdf(session_id: str, filename: str | None, uploaded_file: BinaryIO) -> dict:
+def upload_pdf(session_id: str, filename: str | None, uploaded_file: BinaryIO, ticket: UploadTicket | None = None) -> dict:
     """
     Yüklenen PDF'i kaydeder ve ortak akışa verir. Uzantı ve sıra kontrolü dosya kaydedilmeden yapılır;
-    kabul edilmeyen yüklemenin dosyası silinir. Yükleme cevabını döndürür.
+    kabul edilmeyen yüklemenin dosyası silinir. ticket: arka planda işlenemezse geri verilecek yükleme hakkı.
+    Yükleme cevabını döndürür.
     """
     title: str = clean_title(filename)
     if not title.lower().endswith(".pdf"):
@@ -97,28 +99,28 @@ def upload_pdf(session_id: str, filename: str | None, uploaded_file: BinaryIO) -
     doc_id: str = str(uuid.uuid4())
     pdf_path: str = save_uploaded_pdf(doc_id, uploaded_file)
     try:
-        return submit_source(doc_id, session_id, "pdf", title, pdf_path)
+        return submit_source(doc_id, session_id, "pdf", title, pdf_path, ticket)
     except BaseException:
         remove_pdf(doc_id)
         raise
 
 
-def upload_youtube(session_id: str, video_id: str) -> dict:
+def upload_youtube(session_id: str, video_id: str, ticket: UploadTicket | None = None) -> dict:
     """
     YouTube videosunu ortak akışa verir. Başlık, metin arka planda getirilirken gerçek başlıkla değişir;
     o zamana kadar video kimliğidir. Sıra doluysa TooManyRequestsError. Yükleme cevabını döndürür.
     """
     _ensure_queue_has_room()
-    return submit_source(str(uuid.uuid4()), session_id, "youtube", video_id, build_watch_url(video_id))
+    return submit_source(str(uuid.uuid4()), session_id, "youtube", video_id, build_watch_url(video_id), ticket)
 
 
-def upload_web(session_id: str, url: str) -> dict:
+def upload_web(session_id: str, url: str, ticket: UploadTicket | None = None) -> dict:
     """
     Web sayfasını ortak akışa verir (url parse_web_upload_url'den geçmiş olmalı). Başlık, sayfa arka planda
     getirilirken sayfanın başlığıyla değişir; o zamana kadar alan adıdır. Sıra doluysa TooManyRequestsError.
     """
     _ensure_queue_has_room()
-    return submit_source(str(uuid.uuid4()), session_id, "web", _tidy_text_title(urlsplit(url).hostname), url)
+    return submit_source(str(uuid.uuid4()), session_id, "web", _tidy_text_title(urlsplit(url).hostname), url, ticket)
 
 
 def _ensure_queue_has_room() -> None:
@@ -150,10 +152,13 @@ def find_existing_upload(session_id: str, source_type: str, location: str) -> di
     }
 
 
-def submit_source(doc_id: str, session_id: str, source_type: str, title: str, location: str) -> dict:
+def submit_source(
+        doc_id: str, session_id: str, source_type: str, title: str, location: str, ticket: UploadTicket | None = None
+) -> dict:
     """
     İstek içindeki hızlı işleri yapar (türün kontrolü, chunk'lama, 'processing' kaydı), kalanını
     arka plana verir ve yükleme cevabını döndürür. Sıra (taranmış belgede OCR sırası) doluysa TooManyRequestsError.
+    Arka plan işi başarısız olursa ticket'taki yükleme hakkı geri verilir.
     """
     source: SourceType = SOURCE_TYPES[source_type]
     page_count, pages = source.check(location)
@@ -177,9 +182,9 @@ def submit_source(doc_id: str, session_id: str, source_type: str, title: str, lo
         if scanned:
             save_ocr_record(doc_id)
     if scanned:
-        ocr_executor.submit(read_scanned_in_background, doc_id, source_type, title, location, page_count)
+        ocr_executor.submit(read_scanned_in_background, doc_id, source_type, title, location, page_count, ticket)
     else:
-        processing_executor.submit(process_document_in_background, doc_id, source_type, title, location, chunks)
+        processing_executor.submit(process_document_in_background, doc_id, source_type, title, location, chunks, ticket)
 
     return {
         "status": settings.DOC_STATUS_PROCESSING,
@@ -220,28 +225,30 @@ def _adopt_extracted_title(doc_id: str, current_title: str, extracted_title: str
     return cleaned
 
 
-def read_scanned_in_background(doc_id: str, source_type: str, title: str, location: str, page_count: int) -> None:
+def read_scanned_in_background(
+        doc_id: str, source_type: str, title: str, location: str, page_count: int, ticket: UploadTicket | None = None
+) -> None:
     """
     OCR sırasının işi: metni çıkarır, OCR ile okunan sayfaları kaydeder, chunk'lar ve belgeyi ortak sıraya verir.
-    Hata olursa belge 'failed' olur.
+    Hata olursa belge 'failed' olur ve yükleme hakkı geri verilir.
     """
     try:
         extracted: ExtractedSource = SOURCE_TYPES[source_type].extract_scanned(location, page_count)
         set_ocr_pages(doc_id, extracted.ocr_pages or [])
         chunks: list[dict] = _chunk_pages(source_type, extracted.parts)
-        processing_executor.submit(process_document_in_background, doc_id, source_type, title, location, chunks)
+        processing_executor.submit(process_document_in_background, doc_id, source_type, title, location, chunks, ticket)
     except Exception as error:
-        _fail_document(doc_id, error, None)
+        _fail_document(doc_id, error, None, ticket)
 
 
 def process_document_in_background(
-        doc_id: str, source_type: str, title: str, location: str, chunks: list[dict] | None
+        doc_id: str, source_type: str, title: str, location: str, chunks: list[dict] | None, ticket: UploadTicket | None = None
 ) -> None:
     """
     Yüklemenin yavaş kısmı: (gerekirse metin çıkarma ve chunk'lama), embedding, Qdrant kaydı, kelime araması
     tablosu, ön özet, 'ready' durumu. Ön özet 'ready'den önce üretilir; belge hazır göründüğünde özeti de yazılmış olur.
     Özet hatası belgeyi bozmaz. Başka bir hatada belge 'failed' olur, hata log'a yazılır; yazılmış
-    Qdrant noktaları, kelime araması satırları ve dosyası silinir.
+    Qdrant noktaları, kelime araması satırları ve dosyası silinir, yükleme hakkı geri verilir.
     """
     written_collection: str | None = None  # Qdrant'a yazma başladıysa noktaların bulunabileceği koleksiyon
     try:
@@ -256,14 +263,20 @@ def process_document_in_background(
         generate_initial_summary(doc_id, title, chunks)
         mark_document_ready(doc_id, used_model, target_collection, len(chunks))
     except Exception as error:
-        _fail_document(doc_id, error, written_collection)
+        _fail_document(doc_id, error, written_collection, ticket)
 
 
-def _fail_document(doc_id: str, error: Exception, written_collection: str | None) -> None:
-    """Arka planda işlenemeyen belgenin verisini siler, kaydını hata mesajıyla 'failed' yapar."""
+def _fail_document(doc_id: str, error: Exception, written_collection: str | None, ticket: UploadTicket | None) -> None:
+    """
+    Arka planda işlenemeyen belgenin verisini siler, kaydını hata mesajıyla 'failed' yapar; yükleme hakkını geri verir
+    (reddedilen yükleme sayacına yazılır). Hak, silme ya da kayıt hata verse de geri verilir.
+    """
     logger.error(f"Belge işlenemedi (doc_id={doc_id})", exc_info=error)
-    discard_failed_document(doc_id, written_collection)
-    mark_document_failed(doc_id, encode_failure(error))
+    try:
+        discard_failed_document(doc_id, written_collection)
+        mark_document_failed(doc_id, encode_failure(error))
+    finally:
+        refund_failed_upload(ticket)
 
 
 def encode_failure(error: Exception) -> str:

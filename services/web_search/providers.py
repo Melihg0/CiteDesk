@@ -17,6 +17,7 @@ from tavily import TavilyClient
 
 from core.config import settings
 from core.errors import WebSearchError
+from services.sources.youtube import is_youtube_host
 
 logger = logging.getLogger(__name__)
 # ddgs motor hatalarını INFO'da, sorgu ve adres içeren metinle yazar; log'a kullanıcı metni gitmesin
@@ -132,7 +133,7 @@ def _clean_results(results: list[SearchResult], sites: tuple[str, ...] = ()) -> 
     seen: set[str] = set()
     for result in results:
         parts = urlsplit(result.url)
-        if parts.scheme not in ("http", "https") or (parts.hostname or "") in settings.YOUTUBE_ALLOWED_HOSTS:
+        if parts.scheme not in ("http", "https") or is_youtube_host(parts.hostname or ""):
             continue
         if sites and not is_site_host(parts.hostname or "", sites):
             continue
