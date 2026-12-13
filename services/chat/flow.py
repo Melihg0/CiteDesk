@@ -26,6 +26,7 @@ from db.chats import (
     save_chat_exchange,
 )
 from db.documents import get_documents_by_ids
+from db.legal import find_active_analysis
 from models.schemas import ChatRequest, ChatResponse, ModelAnswer, QuestionRoute, SourceQuote, WebModelAnswer
 from services.chat.conversation_summary import schedule_summary
 from services.chat.document_summary import build_overview_response
@@ -50,8 +51,9 @@ logger = logging.getLogger(__name__)
 def validate_chat_request(request: ChatRequest, session_id: str) -> list[dict]:
     """
     Modellere gitmeden önceki kontroller: mesaj, belge sayısı, sohbetin varlığı ve modu, belgelerin varlığı
-    ve hazır olması, sadeleştirme isteniyorsa sadeleştirilecek bir cevap. Hukuk sohbeti analizle açılır (chat_id
-    şart), modu değişmez ve yalnızca analiz edilen belgeyle sürer. Başka oturumun kaydı yokmuş gibi
+    ve hazır olması, sadeleştirme isteniyorsa sadeleştirilecek bir cevap. Hukuk sohbeti analizle açılır: ya analizle
+    birlikte açılmış bir chat_id'yle sürer ya da (chat_id yoksa) belgesinin hazır analizi olan tek belgeyle yeni sohbet
+    başlar; modu değişmez ve yalnızca analiz edilen belgeyle sürer. Başka oturumun kaydı yokmuş gibi
     davranılır. request.doc_ids tekrarsız hale getirilir. Seçili belgelerin kayıtlarını döndürür.
     """
     if not request.message.strip():
@@ -65,11 +67,13 @@ def validate_chat_request(request: ChatRequest, session_id: str) -> list[dict]:
     chat: dict | None = get_chat(request.chat_id, session_id) if request.chat_id else None
     if request.chat_id and chat is None:
         raise NotFoundError("chat_not_found")
-    if request.mode == "legal" and chat is None:
+    if request.mode == "legal" and chat is None and not (
+        len(request.doc_ids) == 1 and _has_ready_analysis(session_id, request.doc_ids[0])
+    ):
         raise InvalidInputError("legal_chat_requires_analysis")
     if chat is not None and chat["mode"] != request.mode:
         raise InvalidInputError("chat_mode_mismatch")
-    if request.mode == "legal" and request.doc_ids != json.loads(chat["doc_ids_json"]):
+    if chat is not None and request.mode == "legal" and request.doc_ids != json.loads(chat["doc_ids_json"]):
         raise InvalidInputError("legal_chat_document_fixed")
 
     documents: list[dict] = get_documents_by_ids(request.doc_ids, session_id)
@@ -82,6 +86,12 @@ def validate_chat_request(request: ChatRequest, session_id: str) -> list[dict]:
     ):
         raise InvalidInputError("nothing_to_simplify")
     return documents
+
+
+def _has_ready_analysis(session_id: str, doc_id: str) -> bool:
+    """Oturumun belgesi için hazır bir hukuk analizi var mı."""
+    analysis: dict | None = find_active_analysis(session_id, doc_id)
+    return analysis is not None and analysis["status"] == settings.DOC_STATUS_READY
 
 
 def answer_chat(request: ChatRequest, session_id: str, documents: list[dict], ui_language: str) -> ChatResponse:
@@ -127,7 +137,7 @@ def answer_chat(request: ChatRequest, session_id: str, documents: list[dict], ui
                 answer = GeneratedAnswer(overview, [], [], None, "")
         if answer is None:
             legal_brief: str | None = (
-                format_analysis_brief(chat_id, session_id) if request.mode == "legal" else None
+                format_analysis_brief(chat_id, session_id, request.doc_ids[0]) if request.mode == "legal" else None
             )
             answer = _answer_from_chunks(request, documents, route, history, summary, legal_brief)
 

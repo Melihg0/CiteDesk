@@ -3,7 +3,6 @@ from fastapi import APIRouter, Depends
 from models.schemas import LegalAnalysisRequest, LegalAnalysisResponse, LegalAnalysisStarted
 from routers.session_router import get_client_ip, get_session_id, get_ui_language
 from services.legal.analysis import get_analysis_view, start_analysis, validate_analysis_request
-from services.session.limits import count_question
 
 router = APIRouter(prefix="/api/legal", tags=["Legal"])
 
@@ -16,12 +15,12 @@ def start_analysis_endpoint(
     language: str = Depends(get_ui_language),
 ) -> dict:
     """
-    Belgenin hukuk analizini başlatır: bir hukuk sohbeti açar ve analizi arka plana verir (bir soru hakkı harcar).
-    Belge yoksa 404, PDF ya da web sayfası değilse 400, hazır değilse 409, sıra doluysa 429.
+    Belgenin hukuk analizini başlatır: bir hukuk sohbeti açar ve analizi arka plana verir (bir analiz hakkı harcar; soru
+    hakkından düşmez). Belgenin oturumda hazır ya da işlenen analizi varsa yenisi başlatılmaz, o döner (already_exists).
+    Belge yoksa 404, PDF ya da web sayfası değilse 400, hazır değilse 409, sıra doluysa ya da analiz hakkı bittiyse 429.
     """
     document: dict = validate_analysis_request(request.doc_id, session_id)
-    count_question(session_id, client_ip)
-    return start_analysis(document, session_id, request.language or language)
+    return start_analysis(document, session_id, client_ip, request.language or language)
 
 
 @router.get("/analyses/{chat_id}", response_model=LegalAnalysisResponse)

@@ -3,6 +3,7 @@ import json
 import sqlite3
 
 from db.connection import get_db_connection
+from db.legal import release_analysis_of_chat
 
 
 def get_chat(chat_id: str, session_id: str) -> dict | None:
@@ -82,13 +83,13 @@ def save_chat_exchange(
 
 def delete_chat_record(chat_id: str, session_id: str) -> bool:
     """
-    Oturumun sohbetini mesajları ve (hukuk sohbetiyse) analiziyle tek işlemde siler. Sohbet yoksa ya da başka
-    oturumunsa False döner.
+    Oturumun sohbetini mesajları ve (hukuk sohbetiyse) analiziyle tek işlemde siler; hazır analiz, aynı belgenin başka
+    hukuk sohbeti varsa ona devredilir ve kalır. Sohbet yoksa ya da başka oturumunsa False döner.
     """
     with get_db_connection() as conn:
         cursor = conn.execute("DELETE FROM chats WHERE chat_id = ? AND session_id = ?", (chat_id, session_id))
         if cursor.rowcount:
-            conn.execute("DELETE FROM legal_analyses WHERE chat_id = ?", (chat_id,))
+            release_analysis_of_chat(conn, chat_id, session_id)
         conn.commit()
         return cursor.rowcount > 0
 
