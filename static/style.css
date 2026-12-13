@@ -508,6 +508,14 @@ textarea:disabled { cursor: not-allowed; }
   font-size: 12.5px; font-weight: 500; color: var(--muted);
   transition: background .15s, border-color .15s, color .15s;
 }
+/* Küçük gri bağlantı düğmesi (hukuk sohbetinde "Yeni sohbet") */
+.soft-link {
+  display: inline-flex; align-items: center; gap: 6px; padding: 3px 8px; border: 0; border-radius: 999px; background: none;
+  font-size: 12.5px; font-weight: 500; color: var(--muted); cursor: pointer; transition: background .15s, color .15s;
+}
+.soft-link[hidden] { display: none; }
+.soft-link svg.lucide { width: 14px; height: 14px; }
+.soft-link:hover { background: var(--surface-2); color: var(--ink); }
 .web-toggle input { position: absolute; opacity: 0; pointer-events: none; }
 .web-toggle svg.lucide { width: 14px; height: 14px; }
 .web-toggle:hover { border-color: var(--accent); }
@@ -692,6 +700,8 @@ textarea:disabled { cursor: not-allowed; }
 .legal-drop:hover, .legal-drop.drag { border-color: var(--accent); background: var(--accent-soft); }
 .legal-drop .dz-sub { max-width: 360px; }
 .legal-drop .btn { margin-top: 16px; pointer-events: none; }
+.legal-quota { margin: 10px 0 0; text-align: center; font-size: 12.5px; color: var(--muted); }
+.legal-quota.empty-quota { color: var(--red); }
 .legal-foot { margin: 12px 0 0; text-align: center; font-size: 12.5px; color: var(--faint); }
 
 .bubble.legal { padding-top: 14px; }
