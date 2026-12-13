@@ -34,8 +34,19 @@ def intro_doc_id(language: str) -> str:
 
 
 def intro_doc_ids() -> set[str]:
-    """Bugünkü dosyalara karşılık gelen tanıtım belgesi kimlikleri (her dilde bir tane)."""
-    return {intro_doc_id(language) for language in settings.INTRO_DOCS}
+    """
+    Bugünkü dosyalara karşılık gelen tanıtım belgesi kimlikleri (her dilde bir tane). Özellik kapalıysa ya da dosya
+    okunamıyorsa o kimlik yoktur: sohbet isteği dosyaya bağlı kalmaz.
+    """
+    if not settings.INTRO_DOCS_ENABLED:
+        return set()
+    ids: set[str] = set()
+    for language in settings.INTRO_DOCS:
+        try:
+            ids.add(intro_doc_id(language))
+        except OSError:
+            logger.warning(f"Tanıtım belgesi dosyası okunamadı (dil={language})")
+    return ids
 
 
 def intro_file_path(language: str) -> str:

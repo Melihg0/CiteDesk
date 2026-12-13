@@ -349,6 +349,7 @@ class DocumentStatusResponse(BaseModel):
     source_url: Optional[str] = None  # yalnızca web belgesinde: sayfanın adresi (kanıt bağlantısı için)
     ocr_pages: Optional[list[int]] = None  # yalnızca taranmış sayfalı PDF'te: OCR ile okunan sayfalar (okunana dek boş)
     shared: bool = False  # tanıtım belgesi: bütün oturumlara salt okunur görünür, silinemez
+    intro_language: Optional[str] = None  # yalnızca tanıtım belgesinde: belgenin dili (tr / en)
 
 
 class YouTubeUploadRequest(BaseModel):

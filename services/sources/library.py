@@ -6,7 +6,7 @@ import threading
 
 from core.config import settings
 from core.errors import ConflictError, NotFoundError
-from core.messages import decode_message, encode_message, normalize_language
+from core.messages import decode_message, encode_message
 from db.chunk_search import delete_search_chunks
 from db.legal import delete_legal_analyses_for_document
 from db.documents import (
@@ -25,24 +25,23 @@ logger = logging.getLogger(__name__)
 
 def list_all_documents(session_id: str, language: str) -> list[dict]:
     """
-    Oturumun belgelerini durumlarıyla, en yeni üstte döndürür; hata mesajları language dilindedir. Arayüz dilindeki tanıtım
-    belgesi hazırsa sona eklenir (shared=True).
+    Oturumun belgelerini durumlarıyla, en yeni üstte döndürür; hata mesajları language dilindedir. Hazır tanıtım belgeleri
+    (her dilde bir tane; shared=True, intro_language dili) sona eklenir: arayüz kendi dilindekini listeler, başka dildekini
+    eski sohbetlerin kanıtları için tanır.
     """
     documents: list[dict] = [{**document, "shared": False} for document in list_documents(session_id)]
-    intro: dict | None = get_intro_document(language)
-    if intro is not None:
-        documents.append({**intro, "shared": True})
+    documents += [{**document, "shared": True} for document in list_intro_documents()]
     return [_with_error_text(document, language) for document in documents]
 
 
-def get_intro_document(language: str) -> dict | None:
-    """language dilindeki tanıtım belgesinin (hazırsa) kaydını, yoksa None döndürür."""
-    title: str = settings.INTRO_DOCS[normalize_language(language)]["title"]
-    return next(
-        (document for document in list_documents(settings.INTRO_SESSION_ID)
-         if document["title"] == title and document["status"] == settings.DOC_STATUS_READY),
-        None,
-    )
+def list_intro_documents() -> list[dict]:
+    """Hazır tanıtım belgelerinin kayıtları; her kayıtta intro_language (başlıktan bulunan dil)."""
+    language_by_title: dict[str, str] = {entry["title"]: language for language, entry in settings.INTRO_DOCS.items()}
+    return [
+        {**document, "intro_language": language_by_title[document["title"]]}
+        for document in list_documents(settings.INTRO_SESSION_ID)
+        if document["title"] in language_by_title and document["status"] == settings.DOC_STATUS_READY
+    ]
 
 
 def get_document_status(doc_id: str, session_id: str, language: str) -> dict:

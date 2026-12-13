@@ -35,7 +35,7 @@ const THINKING_STEPS_WEB = ["step_route", "step_search", "step_web", "step_write
 
 const state = {
   documents: [],          // GET /api/documents (ready + processing gösterilir; kılavuz yalnızca rehber açıldıysa, en üstte)
-  introDoc: null,         // herkese açık kılavuz belgesi (shared); listede gizli olsa da kanıtları açılır
+  introDocs: [],          // herkese açık kılavuz belgeleri (shared, her dilde bir tane); listede gizli olsa da kanıtları açılır
   documentsLoaded: false, // liste bir kez geldiyse listede olmayan belge silinmiş demektir
   chatDocIds: [],         // açık sohbetin belgeleri; silinenler üstte "Belge silinmiş" görünür
   chats: [],              // GET /api/chat (geçmiş sohbetler, en yeni üstte)
@@ -148,7 +148,7 @@ function watchUrl(videoId, seconds) {
 }
 
 function findDocument(docId) {
-  return state.documents.find((d) => d.doc_id === docId) || (state.introDoc?.doc_id === docId ? state.introDoc : undefined);
+  return state.documents.find((d) => d.doc_id === docId) || state.introDocs.find((d) => d.doc_id === docId);
 }
 
 // Kaynak sayfada alıntıyı vurgulayan metin parçası bağlantısı (#:~:text=). Kısa eşleşmede metnin tamamı, uzunda
@@ -283,9 +283,9 @@ async function loadDocuments({ notify = true } = {}) {
     state.statusById[doc.doc_id] = doc.status;
   }
 
-  state.introDoc = docs.find((d) => d.shared && d.status === "ready") || null;
-  const own = docs.filter((d) => !d.shared && (d.status === "ready" || d.status === "processing"));
-  state.documents = introShown() && state.introDoc ? [state.introDoc, ...own] : own;
+  state.introDocs = docs.filter((d) => d.shared && d.status === "ready");
+  state.documents = docs.filter((d) => !d.shared && (d.status === "ready" || d.status === "processing"));
+  placeIntroDocs();
   state.documentsLoaded = true;
   // Artık listede olmayan ya da hazır olmayan belgeleri seçimden çıkar
   for (const id of [...state.selected]) {
@@ -306,13 +306,27 @@ function introShown() {
   return storage.get(INTRO_KEY) === "shown";
 }
 
+// Arayüz dilindeki kılavuz (yoksa herhangi biri)
+function currentIntroDoc() {
+  return state.introDocs.find((d) => d.intro_language === uiLanguage) || state.introDocs[0] || null;
+}
+
+// Listenin başındaki kılavuz satırları: rehber açıldıysa arayüz dilindeki; seçili ya da açık sohbette kullanılan başka dildeki de kalır
+function placeIntroDocs() {
+  const current = currentIntroDoc();
+  const intros = introShown()
+    ? state.introDocs.filter((d) => d === current || state.selected.has(d.doc_id) || state.chatDocIds.includes(d.doc_id))
+    : [];
+  state.documents = [...intros, ...state.documents.filter((d) => !d.shared)];
+}
+
 // Kılavuzu listeye getirir (rehber açılınca). select: hiçbir belge seçili değilse kılavuzu seçer ve yazma kutusuna odaklanır
 function revealIntro({ select = false } = {}) {
   storage.set(INTRO_KEY, "shown");
-  const doc = state.introDoc;
+  const doc = currentIntroDoc();
   if (!doc) return;
-  if (!state.documents.includes(doc)) state.documents = [doc, ...state.documents];
   if (select && !isLegal() && state.selected.size === 0) state.selected.add(doc.doc_id);
+  placeIntroDocs();
   if (select) setTab("docs");
   renderDocuments();
   if (select && canAsk()) els.input.focus();
@@ -320,8 +334,8 @@ function revealIntro({ select = false } = {}) {
 
 function hideIntro(doc) {
   storage.set(INTRO_KEY, "hidden");
-  state.selected.delete(doc.doc_id);
-  state.documents = state.documents.filter((d) => d !== doc);
+  state.introDocs.forEach((d) => state.selected.delete(d.doc_id));
+  state.documents = state.documents.filter((d) => !d.shared);
   if (state.viewer.docId === doc.doc_id) closeViewer();
   renderDocuments();
 }
@@ -514,7 +528,9 @@ function inLegalChat() {
 // Hazır olan yeni belgeyi seçer: genel modda sınıra kadar ekler; hukuk modunda yalnızca sohbet başlamadıysa ve tür uygunsa tek seçim
 function autoSelect(doc) {
   if (!isLegal()) {
-    if (ownSelectedCount() < MAX_DOCS) state.selected.add(doc.doc_id);
+    // Yalnızca kılavuz seçiliyse kullanıcının kendi belgesi onun yerine geçer (sorular kılavuza karışmasın)
+    if (state.selected.size && selectedDocuments().every((d) => d.shared)) state.selected = new Set([doc.doc_id]);
+    else if (ownSelectedCount() < MAX_DOCS) state.selected.add(doc.doc_id);
   } else if (!inLegalChat() && legalEligible(doc)) {
     state.selected = new Set([doc.doc_id]);
   }
@@ -1486,8 +1502,9 @@ async function openChat(chatId) {
   stopAnalysisPolling();
   state.mode = history.mode === "legal" ? "legal" : "general";
   renderModeSwitch();
-  // Sohbet kılavuzu kullanıyorsa kılavuz listede gizli olsa da seçilir (listeye geri gelir)
-  if (state.introDoc && history.doc_ids.includes(state.introDoc.doc_id)) revealIntro();
+  // Sohbet kılavuzu (hangi dilde olursa olsun) kullanıyorsa kılavuz listede gizli olsa da seçilir (listeye geri gelir)
+  state.chatDocIds = history.doc_ids;
+  if (state.introDocs.some((d) => history.doc_ids.includes(d.doc_id))) revealIntro();
   const readyIds = new Set(state.documents.filter((d) => d.status === "ready").map((d) => d.doc_id));
   const available = history.doc_ids.filter((id) => readyIds.has(id));
   state.selected = new Set(available.slice(0, MAX_DOCS + 1));
