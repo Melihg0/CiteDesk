@@ -219,6 +219,11 @@ svg.lucide { width: 18px; height: 18px; stroke-width: 1.9; flex-shrink: 0; }
 .doc-sub svg.lucide { width: 13px; height: 13px; color: var(--faint); }
 .doc-sub span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .doc.processing .doc-sub { color: var(--accent-ink); }
+/* Kılavuz belgesi: herkese açık örnek; listenin başında, ince vurgu kenarı ve vurgu renkli alt satır */
+.doc.intro { background: var(--accent-soft); border-color: var(--accent-soft-2); margin-bottom: 4px; }
+.doc.intro:hover { background: var(--accent-soft-2); }
+.doc.intro.selected { background: var(--surface); border-color: var(--accent-soft-2); }
+.doc.intro .doc-sub, .doc.intro .doc-sub svg.lucide { color: var(--accent-ink); }
 /* Satır düğmeleri (aç, sil): yalnızca üstüne gelince ya da odakta görünür ve başlığın üstüne biner; başlık tam genişliği kullanır.
    Dokunmatik ekranda hep görünür */
 .doc, .chat-item { position: relative; }
@@ -873,6 +878,9 @@ button.legal-quote:hover .ev-page { background: var(--accent); border-color: var
 .guide-step p { margin: 0; font-size: 15.5px; line-height: 1.55; color: var(--ink-2); }
 .guide-card.spot .guide-step h3 { font-size: 18px; }
 .guide-card.spot .guide-step p { font-size: 14.5px; }
+.guide-step .guide-start-note { display: flex; gap: 8px; align-items: flex-start; margin-top: 12px; padding: 10px 12px;
+  border-radius: 10px; background: var(--accent-soft); color: var(--accent-ink); font-size: 14px; line-height: 1.45; }
+.guide-start-note svg.lucide { flex: none; width: 16px; height: 16px; margin-top: 2px; }
 .guide-media { border-radius: 14px; overflow: hidden; background: var(--hover); text-align: center; line-height: 0; }
 .guide-media img { display: inline-block; width: auto; max-width: 100%; height: auto; max-height: max(170px, calc(100vh - 340px)); }
 .guide-media.icon { display: grid; place-items: center; padding: 30px; background: var(--accent-soft); color: var(--accent); }
